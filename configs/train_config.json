@@ -1,9 +1,9 @@
 {
   "_status": "PROVISIONAL placeholders, not tuned and not confirmed. Freeze after the Phase 0 DP timing run. Every model (all epsilons, no DP, targets and references) must use identical values.",
-  "epochs": 30,
-  "batch_size": 256,
+  "epochs": 50,
+  "batch_size": 128,
   "optimizer": "sgd",
-  "lr": 0.05,
+  "lr": 0.1,
   "momentum": 0.9,
   "weight_decay": 0.0,
   "clip_norm": null,
