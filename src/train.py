@@ -46,6 +46,10 @@ def predict(model, x, bs=2000):
     return torch.cat([model(x[i:i + bs]) for i in range(0, len(x), bs)])
 
 
+def build_model(cfg):
+    return SmallCNN(width=cfg.get("width", 64), act=cfg.get("activation", "relu"))
+
+
 def _make_opt(model, cfg):
     return torch.optim.SGD(model.parameters(), lr=cfg["lr"],
                            momentum=cfg["momentum"], weight_decay=cfg["weight_decay"])
@@ -53,7 +57,7 @@ def _make_opt(model, cfg):
 
 def train_nodp(x, y, train_idx, cfg, seed, device):
     set_seed(seed)
-    model = SmallCNN().to(device)
+    model = build_model(cfg).to(device)
     opt = _make_opt(model, cfg)
     g = torch.Generator().manual_seed(seed)
     train_idx = torch.as_tensor(train_idx, dtype=torch.long)
@@ -80,7 +84,7 @@ def train_dp(x, y, train_idx, cfg, target_eps, seed, device):
 
     assert cfg["clip_norm"] is not None, "set clip_norm in configs/train_config.json for DP runs"
     set_seed(seed)
-    model = SmallCNN().to(device)
+    model = build_model(cfg).to(device)
     errors = ModuleValidator.validate(model, strict=False)
     assert not errors, f"model not Opacus-compatible: {errors}"
     opt = _make_opt(model, cfg)
@@ -162,6 +166,7 @@ def run_job(role, setting, idx, x, y, splits, ref_subsets, cfg, out_dir, device,
         "delta": cfg["delta"] if target_eps is not None else None,
         "accountant": cfg["accountant"] if target_eps is not None else None,
         "epochs": cfg["epochs"], "batch_size": cfg["batch_size"], "seed": seed,
+        "width": cfg.get("width", 64), "activation": cfg.get("activation", "relu"),
         "lr": cfg["lr"], "momentum": cfg["momentum"], "weight_decay": cfg["weight_decay"],
         "test_acc_Z": acc(inZ),
         "train_acc_members": acc(mem),
