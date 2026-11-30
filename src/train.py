@@ -1,13 +1,14 @@
 """Train one model and export logits + train_mask in the file-contract format
 (plan section 5.1). Resumable: skips any job whose output file already exists.
 
-Implemented now: target models, setting = nodp (the 3 sanity targets).
-DP settings (Opacus) plug in at the marked spot in `run_target`.
+Settings: nodp, eps1, eps2, eps4, eps8   (DP via Opacus, delta from config)
+Roles:    target    -> member set = target_members[idx]   (idx 0..2)
+          reference -> member set = ref_subsets[idx]      (idx 0..7)
 
-Run from the repo root:
-    python -m src.data                                  # once, creates splits
-    python -m src.train --split 0                       # smoke test
-    python -m src.train --all-splits --out-dir /content/drive/MyDrive/mia_outputs
+Run from the repo root, e.g.
+    python -m src.train --role reference --setting eps8 --idx 0
+    python -m src.train --role reference --setting nodp --all
+    python -m src.train --role reference --setting all --all
 """
 import argparse
 import json
@@ -19,10 +20,11 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from src.data import ROOT, N_TOTAL, make_splits, load_tensors
+from src.data import ROOT, N_TOTAL, make_splits, make_ref_subsets, load_tensors
 from src.model import SmallCNN
 
 CONFIG_PATH = ROOT / "configs" / "train_config.json"
+SETTINGS = {"nodp": None, "eps1": 1.0, "eps2": 2.0, "eps4": 4.0, "eps8": 8.0}
 
 
 def load_config():
@@ -39,15 +41,20 @@ def set_seed(seed):
 
 @torch.no_grad()
 def predict(model, x, bs=2000):
+    model = getattr(model, "_module", model)         # unwrap Opacus GradSampleModule
     model.eval()
     return torch.cat([model(x[i:i + bs]) for i in range(0, len(x), bs)])
+
+
+def _make_opt(model, cfg):
+    return torch.optim.SGD(model.parameters(), lr=cfg["lr"],
+                           momentum=cfg["momentum"], weight_decay=cfg["weight_decay"])
 
 
 def train_nodp(x, y, train_idx, cfg, seed, device):
     set_seed(seed)
     model = SmallCNN().to(device)
-    opt = torch.optim.SGD(model.parameters(), lr=cfg["lr"],
-                          momentum=cfg["momentum"], weight_decay=cfg["weight_decay"])
+    opt = _make_opt(model, cfg)
     g = torch.Generator().manual_seed(seed)
     train_idx = torch.as_tensor(train_idx, dtype=torch.long)
     n, bs = len(train_idx), cfg["batch_size"]
@@ -63,35 +70,77 @@ def train_nodp(x, y, train_idx, cfg, seed, device):
             opt.step()
             total += loss.item() * len(b)
         print(f"  epoch {epoch + 1}/{cfg['epochs']}  train_loss={total / n:.4f}", flush=True)
-    return model
+    return model, None, None
 
 
-def run_target(split, setting, x, y, splits, cfg, out_dir, device, force=False):
-    path = Path(out_dir) / "targets" / f"{setting}_split{split}.npz"
+def train_dp(x, y, train_idx, cfg, target_eps, seed, device):
+    from opacus import PrivacyEngine
+    from opacus.validators import ModuleValidator
+    from torch.utils.data import DataLoader, TensorDataset
+
+    assert cfg["clip_norm"] is not None, "set clip_norm in configs/train_config.json for DP runs"
+    set_seed(seed)
+    model = SmallCNN().to(device)
+    errors = ModuleValidator.validate(model, strict=False)
+    assert not errors, f"model not Opacus-compatible: {errors}"
+    opt = _make_opt(model, cfg)
+
+    idx = torch.as_tensor(train_idx, dtype=torch.long)
+    ds = TensorDataset(x[idx.to(x.device)].cpu(), y[idx.to(y.device)].cpu())
+    loader = DataLoader(ds, batch_size=cfg["batch_size"], shuffle=True)
+
+    pe = PrivacyEngine(accountant=cfg["accountant"])
+    model, opt, loader = pe.make_private_with_epsilon(
+        module=model, optimizer=opt, data_loader=loader,
+        epochs=cfg["epochs"], target_epsilon=target_eps,
+        target_delta=cfg["delta"], max_grad_norm=cfg["clip_norm"],
+    )
+    print(f"  noise_multiplier={opt.noise_multiplier:.4f} (target eps={target_eps}, "
+          f"delta={cfg['delta']}, accountant={cfg['accountant']})", flush=True)
+
+    n = len(idx)
+    for epoch in range(cfg["epochs"]):
+        model.train()
+        total, seen = 0.0, 0
+        for xb, yb in loader:
+            xb, yb = xb.to(device), yb.to(device)
+            opt.zero_grad(set_to_none=True)
+            loss = F.cross_entropy(model(xb), yb)
+            loss.backward()
+            opt.step()
+            total += loss.item() * len(xb)
+            seen += len(xb)
+        print(f"  epoch {epoch + 1}/{cfg['epochs']}  train_loss={total / max(seen, 1):.4f}", flush=True)
+    return model, float(pe.get_epsilon(cfg["delta"])), float(opt.noise_multiplier)
+
+
+def run_job(role, setting, idx, x, y, splits, ref_subsets, cfg, out_dir, device, force=False):
+    if role == "target":
+        path = Path(out_dir) / "targets" / f"{setting}_split{idx}.npz"
+        members = splits["target_members"][idx]
+        seed = cfg["seed_base"] + idx
+    else:
+        path = Path(out_dir) / "references" / f"{setting}_ref{idx}.npz"
+        members = ref_subsets[idx]
+        seed = cfg["seed_base"] + 100 + idx
     if path.exists() and not force:
         print(f"[skip] {path} already exists")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    P, Z = splits["P"], splits["Z"]
-    members = splits["target_members"][split]
     train_mask = np.zeros(N_TOTAL, dtype=bool)
     train_mask[members] = True
-    seed = cfg["seed_base"] + split
+    target_eps = SETTINGS[setting]
 
-    print(f"[train] target {setting} split={split} seed={seed} "
-          f"members={len(members)} device={device}", flush=True)
+    print(f"[train] {role} {setting} idx={idx} seed={seed} members={len(members)} "
+          f"device={device}", flush=True)
     if device.type == "cuda":
         torch.cuda.synchronize()
     t0 = time.time()
-
-    if setting == "nodp":
-        model = train_nodp(x, y, members, cfg, seed, device)
-        eps_achieved, noise_mult = None, None
+    if target_eps is None:
+        model, eps_achieved, noise_mult = train_nodp(x, y, members, cfg, seed, device)
     else:
-        # --- DP hook: Opacus PrivacyEngine training goes here (epsilon in {1,2,4,8}) ---
-        raise NotImplementedError("DP settings are not implemented yet")
-
+        model, eps_achieved, noise_mult = train_dp(x, y, members, cfg, target_eps, seed, device)
     if device.type == "cuda":
         torch.cuda.synchronize()
     train_seconds = time.time() - t0
@@ -100,15 +149,18 @@ def run_target(split, setting, x, y, splits, cfg, out_dir, device, force=False):
     correct = logits.argmax(1) == y
     mem = torch.from_numpy(train_mask).to(device)
     inP = torch.zeros_like(mem)
-    inP[torch.from_numpy(P).to(device)] = True
+    inP[torch.from_numpy(splits["P"]).to(device)] = True
     inZ = torch.zeros_like(mem)
-    inZ[torch.from_numpy(Z).to(device)] = True
+    inZ[torch.from_numpy(splits["Z"]).to(device)] = True
     acc = lambda m: correct[m].float().mean().item()
 
     meta = {
-        "role": "target", "setting": setting, "split": split,
-        "epsilon_target": None, "epsilon_achieved": eps_achieved,
-        "noise_multiplier": noise_mult, "clip_norm": cfg["clip_norm"],
+        "role": role, "setting": setting, "index": idx,
+        "epsilon_target": target_eps, "epsilon_achieved": eps_achieved,
+        "noise_multiplier": noise_mult,
+        "clip_norm": cfg["clip_norm"] if target_eps is not None else None,
+        "delta": cfg["delta"] if target_eps is not None else None,
+        "accountant": cfg["accountant"] if target_eps is not None else None,
         "epochs": cfg["epochs"], "batch_size": cfg["batch_size"], "seed": seed,
         "lr": cfg["lr"], "momentum": cfg["momentum"], "weight_decay": cfg["weight_decay"],
         "test_acc_Z": acc(inZ),
@@ -118,6 +170,8 @@ def run_target(split, setting, x, y, splits, cfg, out_dir, device, force=False):
         "gpu": torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu",
         "config_status": cfg.get("_status"),
     }
+    if role == "target":
+        meta["split"] = idx
 
     tmp = path.with_name(path.stem + ".tmp.npz")     # atomic write: Colab disconnect-safe
     np.savez(tmp, logits=logits.cpu().numpy().astype(np.float32),
@@ -125,16 +179,18 @@ def run_target(split, setting, x, y, splits, cfg, out_dir, device, force=False):
     os.replace(tmp, path)
 
     print(f"[done] {path}")
-    for k in ("test_acc_Z", "train_acc_members", "acc_P_nonmembers", "train_seconds", "gpu"):
+    for k in ("epsilon_target", "epsilon_achieved", "noise_multiplier", "test_acc_Z",
+              "train_acc_members", "acc_P_nonmembers", "train_seconds", "gpu"):
         print(f"   {k}: {meta[k]}")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--setting", default="nodp", choices=["nodp"])
+    ap.add_argument("--role", required=True, choices=["target", "reference"])
+    ap.add_argument("--setting", required=True, choices=list(SETTINGS) + ["all"])
     g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--split", type=int, help="target split index (0, 1, 2)")
-    g.add_argument("--all-splits", action="store_true")
+    g.add_argument("--idx", type=int, help="target split (0-2) or reference subset (0-7)")
+    g.add_argument("--all", action="store_true", help="all indices for this role")
     ap.add_argument("--out-dir", default=str(ROOT / "outputs"))
     ap.add_argument("--force", action="store_true", help="overwrite an existing output")
     a = ap.parse_args()
@@ -146,12 +202,15 @@ def main():
     print("config:", {k: v for k, v in cfg.items() if not k.startswith("_")})
     print("config status:", cfg.get("_status"))
     splits = make_splits()
+    ref_subsets = make_ref_subsets()
     x, y = load_tensors(device)
 
-    n_splits = len(splits["target_members"])
-    todo = range(n_splits) if a.all_splits else [a.split]
-    for s in todo:
-        run_target(s, a.setting, x, y, splits, cfg, a.out_dir, device, a.force)
+    n = len(splits["target_members"]) if a.role == "target" else len(ref_subsets)
+    indices = range(n) if a.all else [a.idx]
+    settings = list(SETTINGS) if a.setting == "all" else [a.setting]
+    for s in settings:
+        for i in indices:
+            run_job(a.role, s, i, x, y, splits, ref_subsets, cfg, a.out_dir, device, a.force)
 
 
 if __name__ == "__main__":

@@ -1,21 +1,25 @@
-"""CIFAR-10 loading and the fixed data splits (plan section 4.1 / 4.3.1).
+"""CIFAR-10 loading and the fixed data splits (plan sections 4.1 / 4.3.1).
 
-Splits are created once, saved to configs/splits.npz and COMMITTED, so both
-collaborators use identical indices. Indices refer to the 60k array made of
-CIFAR-10 train (first 50k) followed by test (last 10k).
+Splits are created once, saved to configs/ and COMMITTED, so both collaborators
+use identical indices. Indices refer to the 60k array made of CIFAR-10 train
+(first 50k) followed by test (last 10k).
 
-    python -m src.data        # creates configs/splits.npz if missing, prints checks
+    python -m src.data        # creates missing split files, prints checks
 """
 from pathlib import Path
 
 import numpy as np
-import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPLITS_PATH = ROOT / "configs" / "splits.npz"
+REF_SUBSETS_PATH = ROOT / "configs" / "ref_subsets.npz"
 
 N_TOTAL, N_P, N_R, N_Z = 60_000, 20_000, 30_000, 10_000   # [proposed] sizes
 N_TARGET_SPLITS = 3                                        # [proposed]
+N_REF_SUBSETS = 8                                          # [proposed]
+# Plan 4.3.1: training-set size is identical for all models, so each reference
+# subset has the same size as a target's member set (N_P // 2).
+REF_SUBSET_SIZE = N_P // 2
 SPLIT_SEED = 0
 
 
@@ -52,10 +56,29 @@ def load_splits():
     return {k: d[k] for k in d.files}
 
 
+def make_ref_subsets(force=False):
+    """8 random subsets of R (each REF_SUBSET_SIZE images). Reference j at every
+    DP setting trains on the same subset j. Returns array [8, REF_SUBSET_SIZE]."""
+    if REF_SUBSETS_PATH.exists() and not force:
+        return load_ref_subsets()
+    R = load_splits()["R"]
+    subsets = []
+    for j in range(N_REF_SUBSETS):
+        r = np.random.default_rng([SPLIT_SEED, 2, j])
+        subsets.append(np.sort(r.permutation(R)[:REF_SUBSET_SIZE]))
+    np.savez(REF_SUBSETS_PATH, subsets=np.stack(subsets))
+    return load_ref_subsets()
+
+
+def load_ref_subsets():
+    return np.load(REF_SUBSETS_PATH)["subsets"]
+
+
 def load_tensors(device):
     """All 60k images as normalized float32 on `device`, plus labels.
     Per-channel mean/std are computed from the data itself (label-free, same for every model).
     No augmentation."""
+    import torch
     x, y = load_cifar10_arrays()
     x = torch.from_numpy(x).permute(0, 3, 1, 2).float().div_(255)
     mean = x.mean(dim=(0, 2, 3), keepdim=True)
@@ -66,11 +89,15 @@ def load_tensors(device):
 
 if __name__ == "__main__":
     s = make_splits()
+    ref = make_ref_subsets()
     P, R, Z = set(s["P"]), set(s["R"]), set(s["Z"])
     assert not (P & R) and not (P & Z) and not (R & Z), "P/R/Z overlap"
     assert len(P) + len(R) + len(Z) == N_TOTAL
-    for i, m in enumerate(s["target_members"]):
+    for m in s["target_members"]:
         assert set(m) <= P and len(m) == N_P // 2
+    assert ref.shape == (N_REF_SUBSETS, REF_SUBSET_SIZE)
+    for sub in ref:
+        assert set(sub) <= R and len(set(sub)) == REF_SUBSET_SIZE
     print(f"splits OK: |P|={len(P)} |R|={len(R)} |Z|={len(Z)}, "
           f"{len(s['target_members'])} target splits of {N_P // 2} members each")
-    print(f"saved at {SPLITS_PATH}")
+    print(f"ref subsets OK: {ref.shape[0]} subsets of {ref.shape[1]} images, all inside R, none touch P")

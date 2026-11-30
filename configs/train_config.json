@@ -1,11 +1,13 @@
 {
-  "_status": "PROVISIONAL placeholders, not tuned and not confirmed. Freeze after the Phase 0 DP timing run. Every model (all epsilons, no DP, targets and references) must use identical values.",
+  "_status": "PROVISIONAL placeholders, not tuned and not confirmed. Freeze after the DP smoke test. Every model (all epsilons, no DP, targets and references) must use identical values.",
   "epochs": 50,
   "batch_size": 128,
   "optimizer": "sgd",
   "lr": 0.02,
   "momentum": 0.9,
   "weight_decay": 0.0,
-  "clip_norm": null,
+  "clip_norm": 1.0,
+  "delta": 1e-5,
+  "accountant": "rdp",
   "seed_base": 1000
 }
