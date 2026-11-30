@@ -1,1 +1,251 @@
-# Membership-Inference-Attacks
+# Membership Inference Attacks under Few Reference Models and DP-Training Mismatch
+
+A course project for *Preserving Privacy and Security for Data Analysis and ML*. It studies how well **membership inference attacks** work when the attacker has very little compute and does not know how the victim model was trained with **differential privacy (DP-SGD)**.
+
+> **Status (2026-11-30):** all training is done except the 12 DP target models. The 3 non-DP sanity targets and all 40 reference models are trained and saved. The attack code (loss baseline, LiRA, RMIA), the metrics module and the evaluation grid are not written yet, so **there are no attack results yet**. Everything reported below is about training.
+
+---
+
+## Contents
+
+1. [Background](#1-background)
+2. [Research question](#2-research-question)
+3. [Experimental design](#3-experimental-design)
+4. [How the pipeline works](#4-how-the-pipeline-works)
+5. [Repository layout](#5-repository-layout)
+6. [Setup and usage](#6-setup-and-usage)
+7. [Progress so far](#7-progress-so-far)
+8. [What is left to do](#8-what-is-left-to-do)
+9. [Limitations and what we do not claim](#9-limitations-and-what-we-do-not-claim)
+10. [References](#10-references)
+
+---
+
+## 1. Background
+
+### Membership inference
+
+A **membership inference attack (MIA)** asks one question about a trained model: *was this particular record part of the training set?* If an attacker can answer reliably, the model leaks information about the people or items it was trained on. MIAs are the standard empirical way to measure that leakage.
+
+The attacker's output is a **score** for each record (higher means "more likely a member"). Quality is measured by how well scores separate members from non-members. Two things matter in particular:
+
+- **ROC-AUC**: the overall separation.
+- **TPR at a low false-positive rate** (here 1% and 0.1% FPR): how many members the attacker identifies while almost never accusing a non-member. This is the metric that matters for privacy, because an attack that is confident on a few records is dangerous even if its average accuracy is close to a coin flip.
+
+### Reference models: LiRA and RMIA
+
+The strongest attacks, **LiRA** (Carlini et al., 2022) and **RMIA** (Zarifzadeh et al., 2024), do not look at the target model's output in isolation. Some records are naturally easy and some are hard, so a confident prediction does not by itself mean "member". Instead these attacks compare the target's output on a record against what **reference models** (also called shadow models) produce on the same record. The attacker trains reference models on their own data, imitating the target.
+
+Reference models are the expensive part. LiRA originally uses hundreds of them. **RMIA** was designed to work with very few, which makes it realistic for an attacker with limited compute.
+
+In the **offline** variant used in this project, every reference model is guaranteed *not* to have trained on the record being tested (an "OUT" model). That keeps the attacks well-defined even with a single reference model.
+
+### Differential privacy and DP-SGD
+
+**Differential privacy** is a formal guarantee that limits how much any single record can influence a model. **DP-SGD** achieves it by clipping each example's gradient and adding Gaussian noise during training. The strength of the guarantee is the privacy budget **epsilon** (smaller means stronger privacy, with delta fixed at 1e-5 here). Smaller epsilon means more noise, which usually lowers accuracy and also lowers what an attack can extract.
+
+### The gap this project targets
+
+In practice an attacker rarely knows the exact settings the victim used. If the victim trained with DP at some epsilon, the attacker's reference models may have been trained with different DP settings, or with no DP at all. That is a **DP-training mismatch**: the reference models' outputs no longer look like the target's.
+
+Papers study limited reference budgets and unknown training settings separately. We did not find a systematic experiment that **crosses a small number of reference models with DP mismatch**. That is the contribution here.
+
+## 2. Research question
+
+> How do limited computational resources and DP-training mismatch affect membership inference performance, and can a few additional reference models reduce the effect of mismatch?
+
+Two factors, studied alone and combined:
+
+1. **Limited compute**: the attacker trains only k reference models, with k in {1, 2, 4, 8}.
+2. **DP-training mismatch**: reference models trained with a different epsilon than the target (or without DP).
+
+## 3. Experimental design
+
+### 3.1 Data
+
+CIFAR-10 (50k train + 10k test = 60k images) is pooled and split **once**, with a fixed seed, into three disjoint sets. The split indices are stored in `configs/splits.npz` and committed, so every run uses identical data.
+
+| Set | Size | Role |
+|-----|------|------|
+| **P**, target pool | 20,000 | Each target model trains on a random half of P (10,000 members). All 20,000 records of P are the audited records, labeled member or non-member for each target. |
+| **R**, attacker data | 30,000 | Each reference model trains on a random 10,000-image subset of R. |
+| **Z**, population | 10,000 | Never trained on. Used by RMIA as its comparison population and for reporting test accuracy. |
+
+References never see P, so every reference is an OUT model for every audited record.
+
+Images are normalized per channel (mean and standard deviation computed from the data itself, no labels used). No data augmentation.
+
+### 3.2 Model
+
+A small CNN (`src/model.py`): six 3x3 convolution blocks (convolution, **GroupNorm**, ReLU) in three stages separated by max-pooling, followed by a two-layer classifier. GroupNorm replaces BatchNorm because Opacus (the DP library) does not support BatchNorm. Channel widths are 32, 64 and 128.
+
+### 3.3 Training
+
+Every model in the project, targets and references, DP and non-DP, uses **the same architecture and the same hyperparameters**. The only thing that differs is the DP noise multiplier (set from the target epsilon). This is deliberate: any difference between a matched and a mismatched attack can then be attributed to the DP mismatch and nothing else.
+
+| Setting | Value |
+|---------|-------|
+| Optimizer | SGD, learning rate 0.05, momentum 0.9, weight decay 0 |
+| Batch size / epochs | 512 / 50 |
+| DP | Opacus `PrivacyEngine`, RDP accountant, delta 1e-5, clip norm 1.0, Poisson subsampling (Opacus default) |
+| Settings | no DP, and epsilon in {1, 2, 4, 8} |
+
+These values were chosen from small sweeps of single runs and then frozen for the whole grid (`configs/train_config.json`).
+
+### 3.4 Training grid
+
+| Group | Settings | Models per setting | Total | Status |
+|-------|----------|--------------------|-------|--------|
+| Targets | epsilon 1, 2, 4, 8 | 3 | 12 | to do |
+| Targets (non-DP sanity check) | no DP | 3 | 3 | **done** |
+| References | epsilon 1, 2, 4, 8 and no DP | 8 | 40 | **done** |
+
+**Paired splits.** Target *i* at every epsilon (and no DP) trains on the same member/non-member split *i*. Reference *j* at every setting trains on the same subset *j* of R. A matched and a mismatched reference therefore differ only in their DP setting, not in their data. The consequence is that results at different epsilons are *paired*, and comparisons are made by bootstrapping paired differences.
+
+The non-DP targets are a **positive control**: the attacks must clearly work on them, otherwise the attack code is broken.
+
+### 3.5 Attacks
+
+All attacks run on the saved logits, on CPU, with the same targets and the same audited records.
+
+- **Loss threshold (baseline):** score = negative cross-entropy loss of the true label.
+- **Offline LiRA:** logit-scaled confidence of the true label; a Gaussian is fitted to the reference (OUT) outputs per record. With very few references the per-record variance cannot be estimated, so a single global variance is used. The score is a one-sided tail probability.
+- **Offline RMIA:** compares the target's probability on a record against an estimate of that record's population probability from the references, and then against a population of other samples (from Z). The membership score is the fraction of population samples that the record "beats" by a margin. Its parameters (*a* and *gamma*) will be taken from the paper and the official code and tuned on a held-out setting, not on the evaluation targets. Our RMIA is written from scratch and will be cross-checked against the official implementation.
+- **KL-LiRA, IMIA, BaVarIA:** optional, only if time permits.
+
+For each combination of target setting, reference setting, k in {1, 2, 4, 8} and attack, several random size-k subsets of the reference pool are drawn, all audited records are scored, and metrics are aggregated over targets and subset draws.
+
+### 3.6 Metrics
+
+ROC-AUC and TPR at 1% FPR (primary), TPR at 0.1% FPR (secondary, noisy because only about 10 false positives define the threshold), log-scale ROC curves, attack runtime and training GPU-hours. Uncertainty comes from bootstrapping over records and from variation across targets and reference subsets.
+
+## 4. How the pipeline works
+
+```
+Data splits  ->  Train models (GPU, Colab)  ->  Logit store  ->  Attack + score (CPU)
+ fixed seed       Opacus, resumable jobs        one file/model     loss / LiRA / RMIA, metrics
+```
+
+**Train each model once, save its outputs, run every attack from files.** Attacks become cheap and repeatable, and training and attacking only need to agree on a file format.
+
+Each trained model is saved as one `.npz` file:
+
+| Field | Content |
+|-------|---------|
+| `logits` | model outputs on all 60,000 images, shape `[60000, 10]`, float32 |
+| `train_mask` | boolean array, which images this model trained on |
+| `meta` | JSON: role, setting, index, target and achieved epsilon, noise multiplier, clip norm, delta, accountant, epochs, batch size, seed, architecture and optimizer settings, test accuracy on Z, accuracy on its own training members, accuracy on non-members of P, training seconds, GPU name |
+
+Files are named `outputs/targets/<setting>_split<i>.npz` and `outputs/references/<setting>_ref<j>.npz`, with setting one of `nodp`, `eps1`, `eps2`, `eps4`, `eps8`.
+
+Training jobs are **resumable**: a job whose output file already exists is skipped, and files are written atomically (temporary file, then rename), so a Colab disconnect costs at most the model that was running.
+
+## 5. Repository layout
+
+```
+configs/
+  splits.npz            fixed P / R / Z split and the 3 target member sets
+  ref_subsets.npz       the 8 reference training subsets of R
+  train_config.json     the frozen training configuration
+src/
+  data.py               CIFAR-10 loading, split creation and checks
+  model.py              the GroupNorm CNN
+  train.py              Opacus / non-DP training and logit export
+  attacks/              loss, LiRA, RMIA (package created, implementations to come)
+notebooks/              thin Colab runners that call src/train.py
+outputs/                saved logit files (kept on shared Drive, not committed)
+results/                tables and figures (empty so far)
+```
+
+Still to be added: `src/metrics.py` (ROC, TPR at FPR, AUC, bootstrap) and `src/run_grid.py` (the attack grid over saved logits).
+
+## 6. Setup and usage
+
+Dependencies: Python 3, PyTorch, torchvision, Opacus, NumPy. A GPU is needed for practical training times (the logs below are from a Colab Tesla T4).
+
+```bash
+pip install torch torchvision opacus numpy
+```
+
+Create (or verify) the fixed splits. This also asserts that P, R and Z are disjoint and that every reference subset lies inside R:
+
+```bash
+python -m src.data
+```
+
+Train models from the repository root:
+
+```bash
+# one model
+python -m src.train --role reference --setting eps8 --idx 0
+
+# all 8 references for one setting
+python -m src.train --role reference --setting nodp --all
+
+# every setting, every index, for one role
+python -m src.train --role reference --setting all --all
+python -m src.train --role target --setting all --all
+```
+
+`--setting` is one of `nodp`, `eps1`, `eps2`, `eps4`, `eps8`, `all`. Use `--out-dir` to point at a shared folder (for example on Google Drive) and `--force` to overwrite an existing output. Reference indices run 0-7 and target split indices 0-2.
+
+## 7. Progress so far
+
+**Done**
+
+- Fixed data splits and reference subsets generated, validated and committed.
+- GroupNorm CNN and the shared training configuration chosen and frozen.
+- Training and export pipeline (`src/train.py`) working for both non-DP and Opacus DP training, with achieved epsilon checked against the target.
+- **3 non-DP sanity targets** trained.
+- **All 40 reference models** trained (8 each at epsilon 1, 2, 4, 8 and no DP).
+
+That is **43 of 55** training runs.
+
+**Training results.** Summary of the training logs reviewed so far (18 of the 43 finished runs; the others were saved with the same metadata but have not been tabulated yet). The gap column is training-set accuracy minus accuracy on records the model never saw.
+
+| Setting | Runs reviewed | Achieved epsilon | Noise multiplier | Test accuracy (Z) | Accuracy on own members | Gap (points) | Time per model (T4) |
+|---------|---------------|------------------|------------------|-------------------|-------------------------|--------------|---------------------|
+| No DP | 8 | n/a | n/a | 0.663 - 0.700 | 1.000 | about 31.7 | 57 - 64 s |
+| eps 8 | 3 | 7.992 | 1.252 | 0.524 - 0.545 | 0.559 - 0.584 | about 3.6 | about 137 s |
+| eps 4 | 3 | 3.993 | 2.012 | 0.475 - 0.482 | 0.500 - 0.515 | about 3.0 | about 136 s |
+| eps 2 | 2 | 1.994 | 3.535 | 0.398 - 0.401 | 0.416 - 0.420 | about 1.9 | about 136 s |
+| eps 1 | 2 | 0.995 | 6.523 | 0.254 - 0.274 | 0.266 - 0.280 | about 0.9 | about 133 - 135 s |
+
+What this shows, and what it does not:
+
+- The accounting works: the achieved epsilon lands within about 1% below the requested value in every DP run.
+- Non-DP models memorize their training data completely (100% training accuracy, final training loss around 0.0005) while reaching about 68% on unseen data. This large gap is why a strong membership signal is expected on the non-DP targets.
+- As epsilon decreases, accuracy drops sharply and the member / non-member gap shrinks to about one point at epsilon 1. A small gap suggests little to attack at low epsilon, but **the gap is only a proxy**. Whether the attacks succeed, and how mismatch changes that, is the actual experiment and has not been run.
+- A single earlier exploratory run (a different, pre-grid setup with 25k members) gave a loss-threshold AUC of 0.669 and 0.98% TPR at 1% FPR on a non-DP target. It is not part of the grid and is mentioned only as an early reference point.
+
+## 8. What is left to do
+
+1. **Train the 12 DP targets** (epsilon 1, 2, 4, 8 x 3 splits), roughly 27 minutes on a T4.
+2. **Write the attacks** (`src/attacks/`): loss baseline, offline LiRA, offline RMIA, and `src/metrics.py`.
+3. **Non-DP end-to-end check:** the attacks must clearly work on the non-DP targets; cross-check our RMIA against the official repository and compare RMIA with LiRA at k = 1 and 2.
+4. **Run the full attack grid** and generate tables and log-scale ROC figures with uncertainty.
+5. **Write-up:** findings, limitations, related work.
+
+Under consideration, depending on the first DP-target attack results: more targets per epsilon (the split and subset generation can be extended without invalidating existing files), and extra epsilon levels such as 16 and 32 if epsilon 8 shows no detectable signal. The latter would change the original epsilon grid and needs instructor approval.
+
+Optional stretch: KL-LiRA, then IMIA and BaVarIA if resources permit.
+
+## 9. Limitations and what we do not claim
+
+- **Low attack performance does not prove privacy.** A near-chance attack result says the attacks tested here did not succeed, not that the model is safe.
+- At strong privacy (small epsilon) the attacks may be close to chance for every setting. This will be reported as a finding, with the non-DP targets as a positive control, rather than as a failure.
+- TPR at 0.1% FPR depends on very few false positives and is noisy; AUC and TPR at 1% FPR are the primary metrics.
+- Models are small CNNs trained from scratch on 10,000 images with one fixed configuration for all epsilons, so low-epsilon accuracy is poor by design. Results apply to this setting and should not be extrapolated to other models, datasets or hyperparameters.
+- The training hyperparameters were selected from single runs of one reference model.
+
+## 10. References
+
+1. Carlini et al. *Membership Inference Attacks From First Principles* (LiRA). IEEE S&P 2022.
+2. Zarifzadeh et al. *Low-Cost High-Power Membership Inference Attacks* (RMIA). ICML 2024.
+3. Nasr et al. *Tight Auditing of Differentially Private Machine Learning*. USENIX Security 2023.
+4. Annamalai et al. *To Shuffle or not to Shuffle: Auditing DP-SGD with Shuffling*. NDSS 2026.
+5. *Hyperparameters in Score-Based Membership Inference Attacks* (KL-LiRA). IEEE SaTML 2025.
+6. *Imitative Membership Inference Attack* (IMIA). USENIX Security 2026.
+7. *Exponential-Family Membership Inference: From LiRA and RMIA to BaVarIA*. arXiv 2026.
+
+Papers 1 to 4 provide the core positioning; 1 and 2 are implemented, 3 and 4 give context on empirical leakage versus formal DP guarantees and on sampling choices in DP-SGD, and 5 to 7 are related work or optional extensions.
