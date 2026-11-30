@@ -1,13 +1,15 @@
 {
-  "_status": "PROVISIONAL placeholders, not tuned and not confirmed. Freeze after the DP smoke test. Every model (all epsilons, no DP, targets and references) must use identical values.",
+  "_status": "CHOSEN from sweeps (single runs, reference 0): width 32, bs512, lr 0.05. Identical for every model (all epsilons, no DP, targets and references).",
   "epochs": 50,
-  "batch_size": 128,
+  "batch_size": 512,
   "optimizer": "sgd",
-  "lr": 0.02,
+  "lr": 0.05,
   "momentum": 0.9,
   "weight_decay": 0.0,
   "clip_norm": 1.0,
   "delta": 1e-5,
   "accountant": "rdp",
-  "seed_base": 1000
+  "seed_base": 1000,
+  "width": 32,
+  "activation": "relu"
 }
