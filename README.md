@@ -2,7 +2,7 @@
 
 A course project for *Preserving Privacy and Security for Data Analysis and ML*. It studies how well **membership inference attacks** work when the attacker has very little compute and does not know how the victim model was trained with **differential privacy (DP-SGD)**.
 
-> **Status (2026-11-30):** all training is done except the 12 DP target models. The 3 non-DP sanity targets and all 40 reference models are trained and saved. The attack code (loss baseline, LiRA, RMIA), the metrics module and the evaluation grid are not written yet, so **there are no attack results yet**. Everything reported below is about training.
+> **Status (2026-12-01):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved. The attack code (loss baseline, LiRA, RMIA), the metrics module and the evaluation grid are not written yet, so **there are no attack results yet**. Everything reported below is about training. The 55 trained model files are on Google Drive (section 6.1).
 
 ---
 
@@ -96,7 +96,7 @@ These values were chosen from small sweeps of single runs and then frozen for th
 
 | Group | Settings | Models per setting | Total | Status |
 |-------|----------|--------------------|-------|--------|
-| Targets | epsilon 1, 2, 4, 8 | 3 | 12 | to do |
+| Targets | epsilon 1, 2, 4, 8 | 3 | 12 | **done** |
 | Targets (non-DP sanity check) | no DP | 3 | 3 | **done** |
 | References | epsilon 1, 2, 4, 8 and no DP | 8 | 40 | **done** |
 
@@ -152,7 +152,8 @@ src/
   model.py              the GroupNorm CNN
   train.py              Opacus / non-DP training and logit export
   attacks/              loss, LiRA, RMIA (package created, implementations to come)
-notebooks/              thin Colab runners that call src/train.py
+notebooks/
+  train_dp_targets.ipynb  Colab runner for the 12 DP targets (resumable, with preflight and output checks)
 outputs/                saved logit files (kept on shared Drive, not committed)
 results/                tables and figures (empty so far)
 ```
@@ -161,11 +162,13 @@ Still to be added: `src/metrics.py` (ROC, TPR at FPR, AUC, bootstrap) and `src/r
 
 ## 6. Setup and usage
 
-Dependencies: Python 3, PyTorch, torchvision, Opacus, NumPy. A GPU is needed for practical training times (the logs below are from a Colab Tesla T4).
+Dependencies: Python 3, PyTorch, torchvision, Opacus, NumPy. A GPU is needed for practical training times (the logs in section 7 are from a Colab Tesla T4).
 
 ```bash
 pip install torch torchvision opacus numpy
 ```
+
+CIFAR-10 is downloaded automatically into `data/` the first time a model is trained.
 
 Create (or verify) the fixed splits. This also asserts that P, R and Z are disjoint and that every reference subset lies inside R:
 
@@ -173,7 +176,31 @@ Create (or verify) the fixed splits. This also asserts that P, R and Z are disjo
 python -m src.data
 ```
 
-Train models from the repository root:
+### 6.1 Use the trained models (no training needed)
+
+All 55 trained models are on Google Drive: [mia models (targets/ and references/)](https://drive.google.com/drive/folders/1xZEk-EqwhXghpCvIPSNEhsAS1Jm3VPdL?usp=sharing).
+
+- `references/` holds the 40 reference models, named `<setting>_ref<j>.npz` (for example `eps8_ref0.npz`).
+- `targets/` holds the 15 target models, named `<setting>_split<i>.npz` (for example `eps4_split2.npz`).
+- Each `.npz` contains `logits`, `train_mask` and `meta` (see section 4 for the exact contents).
+
+To use them, download the two folders into `outputs/` in the repository root (the default output location), or into whichever folder you pass as `--out-dir` / `OUT_DIR`. On Colab you can instead add the shared folder to your own Drive and point `OUT_DIR` at it. Training then skips every model that is already present.
+
+### 6.2 Train on Colab (recommended)
+
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_dp_targets.ipynb)
+
+`notebooks/train_dp_targets.ipynb` trains the 12 DP target models. Select a T4 GPU runtime and run all cells. It installs Opacus, mounts Google Drive, clones this repo, checks which models already exist, trains the missing ones, and finally checks the 12 output files against `configs/train_config.json` and `configs/splits.npz`.
+
+- Set `OUT_DIR` in the configuration cell to the Drive folder where model files should be stored.
+- It is resumable: existing files are skipped, so after a disconnect re-run the notebook from the top.
+- The full log of each run is saved to `OUT_DIR/logs/`.
+
+This notebook covers the DP targets only. The references and the non-DP targets are trained with the commands in 6.4.
+
+### 6.3 Train from the command line
+
+Run from the repository root:
 
 ```bash
 # one model
@@ -187,7 +214,31 @@ python -m src.train --role reference --setting all --all
 python -m src.train --role target --setting all --all
 ```
 
-`--setting` is one of `nodp`, `eps1`, `eps2`, `eps4`, `eps8`, `all`. Use `--out-dir` to point at a shared folder (for example on Google Drive) and `--force` to overwrite an existing output. Reference indices run 0-7 and target split indices 0-2.
+`--setting` is one of `nodp`, `eps1`, `eps2`, `eps4`, `eps8`, `all`. Use `--out-dir` to point at a shared folder (for example on Google Drive) and `--force` to overwrite an existing output. Reference indices run 0-7 and target split indices 0-2. In a Colab cell, put `!` in front of a single command, or use a `%%bash` cell for several.
+
+### 6.4 Reproduce the full training grid (55 models)
+
+```bash
+OUT=/path/to/outputs     # on Colab, a folder on Drive, e.g. /content/drive/MyDrive/mia_outputs
+
+# 40 references: 8 each for nodp, eps1, eps2, eps4, eps8
+python -m src.train --role reference --setting all --all --out-dir $OUT
+
+# 3 non-DP sanity targets
+python -m src.train --role target --setting nodp --all --out-dir $OUT
+
+# 12 DP targets: 3 splits for each epsilon (or run notebooks/train_dp_targets.ipynb)
+for s in eps1 eps2 eps4 eps8; do
+  python -m src.train --role target --setting $s --all --out-dir $OUT
+done
+```
+
+Notes for anyone re-training:
+
+- The training configuration is read from `configs/train_config.json` and must not be changed between models; every model in the grid uses the same one.
+- Seeds follow from `seed_base` in the config: target split *i* uses `seed_base + i` and reference *j* uses `seed_base + 100 + j`.
+- The training times recorded in the logs add up to under two hours on a T4 for all 55 models, not counting setup and data loading.
+- Whether re-training reproduces the saved logits bit for bit (across runs, GPUs or library versions) has not been checked.
 
 ## 7. Progress so far
 
@@ -196,35 +247,45 @@ python -m src.train --role target --setting all --all
 - Fixed data splits and reference subsets generated, validated and committed.
 - GroupNorm CNN and the shared training configuration chosen and frozen.
 - Training and export pipeline (`src/train.py`) working for both non-DP and Opacus DP training, with achieved epsilon checked against the target.
-- **3 non-DP sanity targets** trained.
-- **All 40 reference models** trained (8 each at epsilon 1, 2, 4, 8 and no DP).
+- **All 55 models trained and saved:** 40 references (8 each at epsilon 1, 2, 4, 8 and no DP), 3 non-DP sanity targets, and 12 DP targets (epsilon 1, 2, 4, 8 x 3 splits).
+- The 12 DP target files were checked after training: metadata and training configuration match `configs/train_config.json`, `train_mask` equals the member set in `configs/splits.npz`, logits have shape [60000, 10] and are finite, and the achieved epsilon is at or just below the target (within 0.5%).
 
-That is **43 of 55** training runs.
+**Training results.** Summary of the training logs of all 55 runs, as recorded in each model's metadata. Ranges are min - max over the runs in the row. The gap column is accuracy on the model's own training members minus accuracy on the records of P it never trained on, in percentage points.
 
-**Training results.** Summary of the training logs reviewed so far (18 of the 43 finished runs; the others were saved with the same metadata but have not been tabulated yet). The gap column is training-set accuracy minus accuracy on records the model never saw.
+Targets:
 
-| Setting | Runs reviewed | Achieved epsilon | Noise multiplier | Test accuracy (Z) | Accuracy on own members | Gap (points) | Time per model (T4) |
-|---------|---------------|------------------|------------------|-------------------|-------------------------|--------------|---------------------|
-| No DP | 8 | n/a | n/a | 0.663 - 0.700 | 1.000 | about 31.7 | 57 - 64 s |
-| eps 8 | 3 | 7.992 | 1.252 | 0.524 - 0.545 | 0.559 - 0.584 | about 3.6 | about 137 s |
-| eps 4 | 3 | 3.993 | 2.012 | 0.475 - 0.482 | 0.500 - 0.515 | about 3.0 | about 136 s |
-| eps 2 | 2 | 1.994 | 3.535 | 0.398 - 0.401 | 0.416 - 0.420 | about 1.9 | about 136 s |
-| eps 1 | 2 | 0.995 | 6.523 | 0.254 - 0.274 | 0.266 - 0.280 | about 0.9 | about 133 - 135 s |
+| Setting | Runs | Achieved epsilon | Noise multiplier | Test accuracy (Z) | Accuracy on own members | Accuracy on P non-members | Gap (points) | Time per model (T4) |
+|---------|------|------------------|------------------|-------------------|-------------------------|---------------------------|--------------|---------------------|
+| No DP | 3 | n/a | n/a | 0.663 - 0.688 | 1.000 | 0.664 - 0.697 | 30.3 - 33.6 | 57 - 64 s |
+| eps 8 | 3 | 7.992 | 1.252 | 0.521 - 0.536 | 0.554 - 0.572 | 0.525 - 0.534 | 2.9 - 4.4 | 134 - 136 s |
+| eps 4 | 3 | 3.993 | 2.012 | 0.465 - 0.487 | 0.493 - 0.513 | 0.471 - 0.484 | 2.2 - 3.8 | 133 - 136 s |
+| eps 2 | 3 | 1.994 | 3.535 | 0.391 - 0.396 | 0.405 - 0.420 | 0.388 - 0.399 | 1.1 - 2.7 | 133 - 136 s |
+| eps 1 | 3 | 0.995 | 6.523 | 0.266 - 0.282 | 0.274 - 0.285 | 0.268 - 0.280 | 0.5 - 0.9 | 134 s |
+
+References:
+
+| Setting | Runs | Achieved epsilon | Noise multiplier | Test accuracy (Z) | Accuracy on own members | Accuracy on P non-members | Gap (points) | Time per model (T4) |
+|---------|------|------------------|------------------|-------------------|-------------------------|---------------------------|--------------|---------------------|
+| No DP | 8 | n/a | n/a | 0.666 - 0.700 | 1.000 | 0.666 - 0.696 | 30.4 - 33.4 | 63 - 64 s |
+| eps 8 | 8 | 7.992 | 1.252 | 0.524 - 0.549 | 0.555 - 0.585 | 0.519 - 0.550 | 3.1 - 4.3 | 136 - 137 s |
+| eps 4 | 8 | 3.993 | 2.012 | 0.475 - 0.499 | 0.500 - 0.532 | 0.474 - 0.497 | 2.5 - 3.7 | 135 - 136 s |
+| eps 2 | 8 | 1.994 | 3.535 | 0.389 - 0.416 | 0.406 - 0.428 | 0.384 - 0.415 | 0.8 - 2.3 | 135 - 136 s |
+| eps 1 | 8 | 0.995 | 6.523 | 0.254 - 0.289 | 0.264 - 0.304 | 0.258 - 0.283 | 0.0 - 2.1 | 131 - 135 s |
 
 What this shows, and what it does not:
 
-- The accounting works: the achieved epsilon lands within about 1% below the requested value in every DP run.
-- Non-DP models memorize their training data completely (100% training accuracy, final training loss around 0.0005) while reaching about 68% on unseen data. This large gap is why a strong membership signal is expected on the non-DP targets.
-- As epsilon decreases, accuracy drops sharply and the member / non-member gap shrinks to about one point at epsilon 1. A small gap suggests little to attack at low epsilon, but **the gap is only a proxy**. Whether the attacks succeed, and how mismatch changes that, is the actual experiment and has not been run.
+- The accounting works: the achieved epsilon lands within about 1% below the requested value in every DP run, and the noise multiplier is the same for every model at a given epsilon.
+- Non-DP models memorize their training data completely (100% accuracy on their own members in all 11 non-DP runs, final training loss of order 0.001 or lower in the logs checked) while reaching about 66 - 70% on unseen data. This large gap is why a strong membership signal is expected on the non-DP targets.
+- As epsilon decreases, accuracy drops sharply and the member / non-member gap shrinks, from about 3 - 4 points at epsilon 8 to about one point or less at epsilon 1. The DP targets fall in the same range as the references at each epsilon, with some spread between splits and seeds.
+- **The gap is only a proxy.** With 10,000 members and 10,000 non-members per target, a rough binomial estimate puts the sampling noise on the gap at about 0.6 - 0.7 points, so at epsilon 1 (and for some epsilon 2 models) it cannot be told apart from zero. Whether the attacks succeed, and how mismatch changes that, is the actual experiment and has not been run.
 - A single earlier exploratory run (a different, pre-grid setup with 25k members) gave a loss-threshold AUC of 0.669 and 0.98% TPR at 1% FPR on a non-DP target. It is not part of the grid and is mentioned only as an early reference point.
 
 ## 8. What is left to do
 
-1. **Train the 12 DP targets** (epsilon 1, 2, 4, 8 x 3 splits), roughly 27 minutes on a T4.
-2. **Write the attacks** (`src/attacks/`): loss baseline, offline LiRA, offline RMIA, and `src/metrics.py`.
-3. **Non-DP end-to-end check:** the attacks must clearly work on the non-DP targets; cross-check our RMIA against the official repository and compare RMIA with LiRA at k = 1 and 2.
-4. **Run the full attack grid** and generate tables and log-scale ROC figures with uncertainty.
-5. **Write-up:** findings, limitations, related work.
+1. **Write the attacks** (`src/attacks/`): loss baseline, offline LiRA, offline RMIA, and `src/metrics.py`.
+2. **Non-DP end-to-end check:** the attacks must clearly work on the non-DP targets; cross-check our RMIA against the official repository and compare RMIA with LiRA at k = 1 and 2.
+3. **Run the full attack grid** and generate tables and log-scale ROC figures with uncertainty.
+4. **Write-up:** findings, limitations, related work.
 
 Under consideration, depending on the first DP-target attack results: more targets per epsilon (the split and subset generation can be extended without invalidating existing files), and extra epsilon levels such as 16 and 32 if epsilon 8 shows no detectable signal. The latter would change the original epsilon grid and needs instructor approval.
 
