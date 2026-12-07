@@ -2,7 +2,7 @@
 
 A course project for *Preserving Privacy and Security for Data Analysis and ML*. It studies how well **membership inference attacks** work when the attacker has very little compute and does not know how the victim model was trained with **differential privacy (DP-SGD)**.
 
-> **Status (2026-12-01):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved. The attack code (loss baseline, LiRA, RMIA), the metrics module and the evaluation grid are not written yet, so **there are no attack results yet**. Everything reported below is about training. The 55 trained model files are on Google Drive (section 6.1).
+> **Status (2026-12-07):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The metrics module and the loss-threshold baseline are written and have been run on all 15 targets (section 7). **LiRA and RMIA are not written yet, so there are no LiRA or RMIA results.** The attack grid runner (`src/run_grid.py`) is not written yet either.
 
 ---
 
@@ -108,7 +108,7 @@ The non-DP targets are a **positive control**: the attacks must clearly work on 
 
 All attacks run on the saved logits, on CPU, with the same targets and the same audited records.
 
-- **Loss threshold (baseline):** score = negative cross-entropy loss of the true label.
+- **Loss threshold (baseline):** score = negative cross-entropy loss of the true label. Implemented in `src/attacks/loss.py`.
 - **Offline LiRA:** logit-scaled confidence of the true label; a Gaussian is fitted to the reference (OUT) outputs per record. With very few references the per-record variance cannot be estimated, so a single global variance is used. The score is a one-sided tail probability.
 - **Offline RMIA:** compares the target's probability on a record against an estimate of that record's population probability from the references, and then against a population of other samples (from Z). The membership score is the fraction of population samples that the record "beats" by a margin. Its parameters (*a* and *gamma*) will be taken from the paper and the official code and tuned on a held-out setting, not on the evaluation targets. Our RMIA is written from scratch and will be cross-checked against the official implementation.
 - **KL-LiRA, IMIA, BaVarIA:** optional, only if time permits.
@@ -117,7 +117,7 @@ For each combination of target setting, reference setting, k in {1, 2, 4, 8} and
 
 ### 3.6 Metrics
 
-ROC-AUC and TPR at 1% FPR (primary), TPR at 0.1% FPR (secondary, noisy because only about 10 false positives define the threshold), log-scale ROC curves, attack runtime and training GPU-hours. Uncertainty comes from bootstrapping over records and from variation across targets and reference subsets.
+ROC-AUC and TPR at 1% FPR (primary), TPR at 0.1% FPR (secondary, noisy because only about 10 false positives define the threshold), log-scale ROC curves, attack runtime and training GPU-hours. Uncertainty is meant to come from bootstrapping over records and from variation across targets and reference subsets. So far `src/metrics.py` implements only the bootstrap over records; the paired bootstrap of differences described in section 3.4 is not implemented yet.
 
 ## 4. How the pipeline works
 
@@ -151,14 +151,20 @@ src/
   data.py               CIFAR-10 loading, split creation and checks
   model.py              the GroupNorm CNN
   train.py              Opacus / non-DP training and logit export
-  attacks/              loss, LiRA, RMIA (package created, implementations to come)
+  logit_store.py        loads saved logit files, CIFAR-10 labels and the audited indices (P); label-alignment check
+  metrics.py            ROC, AUC, TPR at a fixed FPR, bootstrap over records
+  run_loss_baseline.py  runs the loss-threshold baseline on all saved targets
+  attacks/
+    loss.py             loss-threshold baseline (done); LiRA and RMIA still to come
+tests/
+  test_loss_pipeline.py synthetic-data tests for the metrics, the loss attack and the baseline runner (no models needed)
 notebooks/
   train_dp_targets.ipynb  Colab runner for the 12 DP targets (resumable, with preflight and output checks)
 outputs/                saved logit files (kept on shared Drive, not committed)
-results/                tables and figures (empty so far)
+results/                tables and figures (empty in the repo so far; the loss-baseline CSV and figure are currently in the Drive outputs folder, not committed)
 ```
 
-Still to be added: `src/metrics.py` (ROC, TPR at FPR, AUC, bootstrap) and `src/run_grid.py` (the attack grid over saved logits).
+Still to be added: the paired bootstrap in `src/metrics.py`, the LiRA and RMIA implementations in `src/attacks/`, and `src/run_grid.py` (the attack grid over saved logits).
 
 ## 6. Setup and usage
 
@@ -240,6 +246,20 @@ Notes for anyone re-training:
 - The training times recorded in the logs add up to under two hours on a T4 for all 55 models, not counting setup and data loading.
 - Whether re-training reproduces the saved logits bit for bit (across runs, GPUs or library versions) has not been checked.
 
+### 6.5 Run the loss-threshold baseline
+
+Needs only the saved target files (CPU, no GPU):
+
+```bash
+python -m src.run_loss_baseline --out-dir outputs --plot
+```
+
+- `--out-dir` is the folder that contains `targets/` (default `outputs`). `--results-dir` sets where `loss_baseline.csv` and, with `--plot`, `loss_baseline_roc.png` are written (default `results`).
+- The CIFAR-10 labels are read through torchvision (downloaded into `data/` on first use). To skip the download, pass `--labels-npy` with a saved `.npy` of the 60,000 labels. The label order is assumed to be the 50,000 train images followed by the 10,000 test images; the script stops with an error if labels and logits do not match (for example if a non-DP target is not about 100% accurate on its own members).
+- The audited records (P) are found automatically as the one array of 20,000 indices in `configs/splits.npz`. If that fails, the error lists the keys in the file and `--p-key` sets the right one.
+- `--settings nodp eps8 ...` restricts the run, and `--n-boot` sets the number of bootstrap draws (default 1,000).
+- Synthetic-data tests for the metrics, the loss attack and this runner are in `tests/` and need no models: `python -m pytest tests -q`.
+
 ## 7. Progress so far
 
 **Done**
@@ -248,6 +268,8 @@ Notes for anyone re-training:
 - GroupNorm CNN and the shared training configuration chosen and frozen.
 - Training and export pipeline (`src/train.py`) working for both non-DP and Opacus DP training, with achieved epsilon checked against the target.
 - **All 55 models trained and saved:** 40 references (8 each at epsilon 1, 2, 4, 8 and no DP), 3 non-DP sanity targets, and 12 DP targets (epsilon 1, 2, 4, 8 x 3 splits).
+- `src/metrics.py`, `src/logit_store.py`, the loss-threshold attack (`src/attacks/loss.py`) and its runner (`src/run_loss_baseline.py`) are written, with synthetic-data tests in `tests/`.
+- The loss-threshold baseline was run on all 15 targets (3 non-DP, 12 DP); the built-in label-order check passed. Results are below.
 - The 12 DP target files were checked after training: metadata and training configuration match `configs/train_config.json`, `train_mask` equals the member set in `configs/splits.npz`, logits have shape [60000, 10] and are finite, and the achieved epsilon is at or just below the target (within 0.5%).
 
 **Training results.** Summary of the training logs of all 55 runs, as recorded in each model's metadata. Ranges are min - max over the runs in the row. The gap column is accuracy on the model's own training members minus accuracy on the records of P it never trained on, in percentage points.
@@ -277,17 +299,35 @@ What this shows, and what it does not:
 - The accounting works: the achieved epsilon lands within about 1% below the requested value in every DP run, and the noise multiplier is the same for every model at a given epsilon.
 - Non-DP models memorize their training data completely (100% accuracy on their own members in all 11 non-DP runs, final training loss of order 0.001 or lower in the logs checked) while reaching about 66 - 70% on unseen data. This large gap is why a strong membership signal is expected on the non-DP targets.
 - As epsilon decreases, accuracy drops sharply and the member / non-member gap shrinks, from about 3 - 4 points at epsilon 8 to about one point or less at epsilon 1. The DP targets fall in the same range as the references at each epsilon, with some spread between splits and seeds.
-- **The gap is only a proxy.** With 10,000 members and 10,000 non-members per target, a rough binomial estimate puts the sampling noise on the gap at about 0.6 - 0.7 points, so at epsilon 1 (and for some epsilon 2 models) it cannot be told apart from zero. Whether the attacks succeed, and how mismatch changes that, is the actual experiment and has not been run.
-- A single earlier exploratory run (a different, pre-grid setup with 25k members) gave a loss-threshold AUC of 0.669 and 0.98% TPR at 1% FPR on a non-DP target. It is not part of the grid and is mentioned only as an early reference point.
+- **The gap is only a proxy.** With 10,000 members and 10,000 non-members per target, a rough binomial estimate puts the sampling noise on the gap at about 0.6 - 0.7 points, so at epsilon 1 (and for some epsilon 2 models) it cannot be told apart from zero. Whether the attacks succeed, and how mismatch changes that, is the actual experiment; only the loss-threshold baseline has been run so far (below).
+
+**Loss-threshold baseline results.** The baseline was run on all 15 targets (3 per setting). Scores are computed on the 20,000 audited records of P; a record's member label is whether that target trained on it. Ranges are min - max over the 3 target splits of each setting. Per-target values with 95% bootstrap confidence intervals (resampling records, 1,000 draws) are in `loss_baseline.csv`. A random scorer gets TPR equal to the FPR (0.01 and 0.001 here).
+
+| Setting | AUC | TPR at 1% FPR | TPR at 0.1% FPR |
+|---------|-----|---------------|-----------------|
+| No DP | 0.7321 - 0.7648 | 0.0105 - 0.0130 | 0.0002 - 0.0014 |
+| eps 8 | 0.5196 - 0.5304 | 0.0104 - 0.0128 | 0.0008 - 0.0015 |
+| eps 4 | 0.5167 - 0.5267 | 0.0108 - 0.0121 | 0.0008 - 0.0020 |
+| eps 2 | 0.5114 - 0.5197 | 0.0109 - 0.0139 | 0.0014 - 0.0021 |
+| eps 1 | 0.5025 - 0.5077 | 0.0067 - 0.0130 | 0.0002 - 0.0028 |
+
+What this shows, and what it does not:
+
+- On the non-DP targets the loss baseline separates members from non-members on average: AUC 0.73 - 0.77, with the lower end of every per-target 95% interval above 0.72.
+- It does not do so at the low-FPR end: TPR at 1% FPR is 0.0105 - 0.0130 and TPR at 0.1% FPR is 0.0002 - 0.0014, about what a random scorer would give. So for the primary metric TPR at 1% FPR, the non-DP positive control is not yet met by this baseline.
+- Diagnostic on one non-DP target (split 0): among the audited records with the lowest loss, the fraction that are members is 0.540 (lowest 1%), 0.541 (5%), 0.560 (10%), 0.608 (25%) and 0.674 (50%), against 0.5 over all records. Even the lowest-loss records are only slightly more likely to be members than not. A plausible reason is that many non-members also get very low loss, but this was not tested directly, and the diagnostic was run on this one target only.
+- On the DP targets the AUC decreases with epsilon, from 0.5196 - 0.5304 at epsilon 8 to 0.5025 - 0.5077 at epsilon 1. At epsilon 1 the lower end of the per-target 95% interval is 0.495 - 0.500 for all three targets, so it cannot be told apart from 0.5; at epsilon 2, 4 and 8 it is above 0.5 for every target.
+- On the DP targets, TPR at 1% FPR (0.0067 - 0.0139) stays close to the 0.01 of a random scorer, with no consistent trend with epsilon. A rough estimate of the sampling noise at this threshold is about 0.001 - 0.0015.
+- This is the weakest of the three attacks. These results say nothing about LiRA or RMIA, and a near-chance result is not evidence of privacy (section 9).
 
 ## 8. What is left to do
 
-1. **Write the attacks** (`src/attacks/`): loss baseline, offline LiRA, offline RMIA, and `src/metrics.py`.
-2. **Non-DP end-to-end check:** the attacks must clearly work on the non-DP targets; cross-check our RMIA against the official repository and compare RMIA with LiRA at k = 1 and 2.
-3. **Run the full attack grid** and generate tables and log-scale ROC figures with uncertainty.
+1. **Write offline LiRA and offline RMIA** (`src/attacks/`). The loss baseline and the basic `src/metrics.py` are done; the paired bootstrap of differences still has to be added to `src/metrics.py`.
+2. **Non-DP end-to-end check:** the attacks must clearly work on the non-DP targets. The loss baseline separates members there by AUC but not at 1% FPR (section 7), so the check for LiRA and RMIA is whether they do better at low FPR; that is not known yet. Cross-check our RMIA against the official repository and compare RMIA with LiRA at k = 1 and 2.
+3. **Write `src/run_grid.py` and run the full attack grid**, and generate tables and log-scale ROC figures with uncertainty.
 4. **Write-up:** findings, limitations, related work.
 
-Under consideration, depending on the first DP-target attack results: more targets per epsilon (the split and subset generation can be extended without invalidating existing files), and extra epsilon levels such as 16 and 32 if epsilon 8 shows no detectable signal. The latter would change the original epsilon grid and needs instructor approval.
+Under consideration, depending on the first LiRA and RMIA results on the DP targets (the loss baseline is close to chance there, section 7): more targets per epsilon (the split and subset generation can be extended without invalidating existing files), and extra epsilon levels such as 16 and 32 if epsilon 8 shows no detectable signal. The latter would change the original epsilon grid and needs instructor approval.
 
 Optional stretch: KL-LiRA, then IMIA and BaVarIA if resources permit.
 
@@ -296,6 +336,7 @@ Optional stretch: KL-LiRA, then IMIA and BaVarIA if resources permit.
 - **Low attack performance does not prove privacy.** A near-chance attack result says the attacks tested here did not succeed, not that the model is safe.
 - At strong privacy (small epsilon) the attacks may be close to chance for every setting. This will be reported as a finding, with the non-DP targets as a positive control, rather than as a failure.
 - TPR at 0.1% FPR depends on very few false positives and is noisy; AUC and TPR at 1% FPR are the primary metrics.
+- The confidence intervals reported so far come from resampling the records of a single target model. They do not capture variation across targets, splits or reference subsets, and there are only 3 targets per setting.
 - Models are small CNNs trained from scratch on 10,000 images with one fixed configuration for all epsilons, so low-epsilon accuracy is poor by design. Results apply to this setting and should not be extrapolated to other models, datasets or hyperparameters.
 - The training hyperparameters were selected from single runs of one reference model.
 
@@ -309,4 +350,4 @@ Optional stretch: KL-LiRA, then IMIA and BaVarIA if resources permit.
 6. *Imitative Membership Inference Attack* (IMIA). USENIX Security 2026.
 7. *Exponential-Family Membership Inference: From LiRA and RMIA to BaVarIA*. arXiv 2026.
 
-Papers 1 to 4 provide the core positioning; 1 and 2 are implemented, 3 and 4 give context on empirical leakage versus formal DP guarantees and on sampling choices in DP-SGD, and 5 to 7 are related work or optional extensions.
+Papers 1 to 4 provide the core positioning; 1 and 2 are the attacks to be implemented (LiRA and RMIA are not written yet), 3 and 4 give context on empirical leakage versus formal DP guarantees and on sampling choices in DP-SGD, and 5 to 7 are related work or optional extensions.
