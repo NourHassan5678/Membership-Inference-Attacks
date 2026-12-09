@@ -2,7 +2,7 @@
 
 A course project for *Preserving Privacy and Security for Data Analysis and ML*. It studies how well **membership inference attacks** work when the attacker has very little compute and does not know how the victim model was trained with **differential privacy (DP-SGD)**.
 
-> **Status (2026-12-07):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The metrics module and the loss-threshold baseline are written and have been run on all 15 targets (section 7). **LiRA and RMIA are not written yet, so there are no LiRA or RMIA results.** The attack grid runner (`src/run_grid.py`) is not written yet either.
+> **Status (2026-12-09):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The metrics module, the loss-threshold baseline and offline RMIA are written and have been run; RMIA was run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8} (section 7). **Offline LiRA is not written yet, so there are no LiRA results.** The paired bootstrap of differences is not implemented yet, so no difference between settings or attacks has a confidence interval.
 
 ---
 
@@ -110,14 +110,14 @@ All attacks run on the saved logits, on CPU, with the same targets and the same 
 
 - **Loss threshold (baseline):** score = negative cross-entropy loss of the true label. Implemented in `src/attacks/loss.py`.
 - **Offline LiRA:** logit-scaled confidence of the true label; a Gaussian is fitted to the reference (OUT) outputs per record. With very few references the per-record variance cannot be estimated, so a single global variance is used. The score is a one-sided tail probability.
-- **Offline RMIA:** compares the target's probability on a record against an estimate of that record's population probability from the references, and then against a population of other samples (from Z). The membership score is the fraction of population samples that the record "beats" by a margin. Its parameters (*a* and *gamma*) will be taken from the paper and the official code and tuned on a held-out setting, not on the evaluation targets. Our RMIA is written from scratch and will be cross-checked against the official implementation.
+- **Offline RMIA:** compares the target's probability on a record against an estimate of that record's population probability from the references, and then against a population of other samples (from Z). The membership score is the fraction of population samples that the record "beats" by a margin. Implemented in `src/attacks/rmia.py` with gamma = 2 (the paper's value), plain softmax at temperature 1 as the confidence function, and one query per image (no augmentations). The parameter *a* is tuned per reference setting by simulated attacks among the references themselves (paper, appendix B.2.2), so no target model and no record of P is used for tuning. Our RMIA is written from scratch. Where the paper's Algorithm 1 and the official code differ we follow the official code: the same *a* transform is applied to the population records, and the reference probabilities are averaged with a 20% trimmed mean (among the k values used here this differs from the plain mean only at k = 8). On random inputs our scores match a verbatim copy of the official scoring lines exactly (`tests/test_rmia.py`); the official repository was not run end to end on our models.
 - **KL-LiRA, IMIA, BaVarIA:** optional, only if time permits.
 
 For each combination of target setting, reference setting, k in {1, 2, 4, 8} and attack, several random size-k subsets of the reference pool are drawn, all audited records are scored, and metrics are aggregated over targets and subset draws.
 
 ### 3.6 Metrics
 
-ROC-AUC and TPR at 1% FPR (primary), TPR at 0.1% FPR (secondary, noisy because only about 10 false positives define the threshold), log-scale ROC curves, attack runtime and training GPU-hours. Uncertainty is meant to come from bootstrapping over records and from variation across targets and reference subsets. So far `src/metrics.py` implements only the bootstrap over records; the paired bootstrap of differences described in section 3.4 is not implemented yet.
+ROC-AUC and TPR at 1% FPR (primary), TPR at 0.1% FPR (secondary, noisy because only about 10 false positives define the threshold), log-scale ROC curves, attack runtime and training GPU-hours. Uncertainty is meant to come from bootstrapping over records and from variation across targets and reference subsets. So far `src/metrics.py` implements only the bootstrap over records; the paired bootstrap of differences described in section 3.4 is not implemented yet. `src/run_rmia.py` reports the mean and standard deviation over runs (targets x reference-subset draws) of each cell; that is the spread across runs, not a confidence interval.
 
 ## 4. How the pipeline works
 
@@ -151,20 +151,23 @@ src/
   data.py               CIFAR-10 loading, split creation and checks
   model.py              the GroupNorm CNN
   train.py              Opacus / non-DP training and logit export
-  logit_store.py        loads saved logit files, CIFAR-10 labels and the audited indices (P); label-alignment check
+  logit_store.py        loads saved logit files, CIFAR-10 labels, the P / R / Z index sets and reference file lists; label-alignment check
   metrics.py            ROC, AUC, TPR at a fixed FPR, bootstrap over records
   run_loss_baseline.py  runs the loss-threshold baseline on all saved targets
+  run_rmia.py           runs offline RMIA over target settings x reference settings x k x subset draws
   attacks/
-    loss.py             loss-threshold baseline (done); LiRA and RMIA still to come
+    loss.py             loss-threshold baseline (done)
+    rmia.py             offline RMIA (done); LiRA still to come
 tests/
   test_loss_pipeline.py synthetic-data tests for the metrics, the loss attack and the baseline runner (no models needed)
+  test_rmia.py          synthetic-data tests for RMIA, including a comparison with the official scoring lines
 notebooks/
   train_dp_targets.ipynb  Colab runner for the 12 DP targets (resumable, with preflight and output checks)
 outputs/                saved logit files (kept on shared Drive, not committed)
-results/                tables and figures (empty in the repo so far; the loss-baseline CSV and figure are currently in the Drive outputs folder, not committed)
+results/                tables written by the runners: loss_baseline.csv, rmia_runs.csv, rmia_summary.csv, rmia_tuned_a.csv
 ```
 
-Still to be added: the paired bootstrap in `src/metrics.py`, the LiRA and RMIA implementations in `src/attacks/`, and `src/run_grid.py` (the attack grid over saved logits).
+Still to be added: offline LiRA in `src/attacks/` with its runner, and the paired bootstrap in `src/metrics.py`.
 
 ## 6. Setup and usage
 
@@ -260,6 +263,23 @@ python -m src.run_loss_baseline --out-dir outputs --plot
 - `--settings nodp eps8 ...` restricts the run, and `--n-boot` sets the number of bootstrap draws (default 1,000).
 - Synthetic-data tests for the metrics, the loss attack and this runner are in `tests/` and need no models: `python -m pytest tests -q`.
 
+### 6.6 Run offline RMIA
+
+Needs only the saved target and reference files (CPU, no GPU). The full grid took 58 s on Colab.
+
+```bash
+# full grid: 5 target settings x 5 reference settings x k in {1, 2, 4, 8}
+python -m src.run_rmia --out-dir outputs --results-dir results
+
+# positive control only: non-DP references against the non-DP targets
+python -m src.run_rmia --out-dir outputs --results-dir results --target-settings nodp --ref-settings nodp --tag rmia_nodp
+```
+
+- `--draws` (default 5) random size-k subsets of the 8 references are drawn for each k (all combinations if fewer exist; k = 8 has one). The subsets are drawn once per k and reused for every reference setting and every target, so comparisons across settings are paired.
+- The parameter `a` is tuned per reference setting by simulated attacks among its references and printed as a table; `--a 0.3` fixes it instead. Other options: `--gamma` (default 2), `--trim` (default 0.2, the official value; 0 is the plain mean), `--temperature`, `--no-transform-z` (plain reference mean for the population records, as in the paper's Algorithm 1), `--ks`, `--labels-npy`, `--p-key`, `--r-key`.
+- Output files, prefixed by `--tag` (default `rmia`): `<tag>_runs.csv` (one row per run), `<tag>_summary.csv` (mean and standard deviation over runs for each target setting, reference setting and k) and `<tag>_tuned_a.csv`.
+- Tests for the attack and the runner are in `tests/test_rmia.py` (`python -m pytest tests -q`).
+
 ## 7. Progress so far
 
 **Done**
@@ -270,6 +290,7 @@ python -m src.run_loss_baseline --out-dir outputs --plot
 - **All 55 models trained and saved:** 40 references (8 each at epsilon 1, 2, 4, 8 and no DP), 3 non-DP sanity targets, and 12 DP targets (epsilon 1, 2, 4, 8 x 3 splits).
 - `src/metrics.py`, `src/logit_store.py`, the loss-threshold attack (`src/attacks/loss.py`) and its runner (`src/run_loss_baseline.py`) are written, with synthetic-data tests in `tests/`.
 - The loss-threshold baseline was run on all 15 targets (3 non-DP, 12 DP); the built-in label-order check passed. Results are below.
+- Offline RMIA (`src/attacks/rmia.py`, `src/run_rmia.py`, `tests/test_rmia.py`) is written and was run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8} (1,200 runs). Results are below.
 - The 12 DP target files were checked after training: metadata and training configuration match `configs/train_config.json`, `train_mask` equals the member set in `configs/splits.npz`, logits have shape [60000, 10] and are finite, and the achieved epsilon is at or just below the target (within 0.5%).
 
 **Training results.** Summary of the training logs of all 55 runs, as recorded in each model's metadata. Ranges are min - max over the runs in the row. The gap column is accuracy on the model's own training members minus accuracy on the records of P it never trained on, in percentage points.
@@ -320,11 +341,64 @@ What this shows, and what it does not:
 - On the DP targets, TPR at 1% FPR (0.0067 - 0.0139) stays close to the 0.01 of a random scorer, with no consistent trend with epsilon. A rough estimate of the sampling noise at this threshold is about 0.001 - 0.0015.
 - This is the weakest of the three attacks. These results say nothing about LiRA or RMIA, and a near-chance result is not evidence of privacy (section 9).
 
+**Offline RMIA results.** Each cell is the mean over runs of 3 targets x up to 5 random reference subsets of size k (k = 8 has one subset, so 3 runs); the number in brackets is the standard deviation over those runs. It mixes variation across targets and across reference subsets and is not a confidence interval. gamma = 2. The parameter *a* was tuned per reference setting: 0 for no DP, 0.9 for epsilon 8, 0.9 for epsilon 4, 0.8 for epsilon 2 and 0.4 for epsilon 1. The full grid (all 100 target x reference x k cells and the 1,200 individual runs) is in `rmia_summary.csv` and `rmia_runs.csv`. A random scorer gets TPR 0.01 at 1% FPR and 0.001 at 0.1% FPR.
+
+Matched references (reference setting = target setting), AUC:
+
+| Setting | k = 1 | k = 2 | k = 4 | k = 8 |
+|---------|-------|-------|-------|-------|
+| No DP | 0.7917 (0.0087) | 0.7945 (0.0090) | 0.7956 (0.0084) | 0.8019 (0.0101) |
+| eps 8 | 0.5357 (0.0045) | 0.5386 (0.0051) | 0.5402 (0.0052) | 0.5416 (0.0061) |
+| eps 4 | 0.5279 (0.0050) | 0.5293 (0.0046) | 0.5308 (0.0041) | 0.5323 (0.0048) |
+| eps 2 | 0.5189 (0.0039) | 0.5203 (0.0037) | 0.5201 (0.0034) | 0.5210 (0.0044) |
+| eps 1 | 0.5062 (0.0026) | 0.5063 (0.0025) | 0.5065 (0.0026) | 0.5065 (0.0033) |
+
+Matched references, TPR at 1% FPR:
+
+| Setting | k = 1 | k = 2 | k = 4 | k = 8 |
+|---------|-------|-------|-------|-------|
+| No DP | 0.1461 (0.0089) | 0.1321 (0.0048) | 0.1274 (0.0036) | 0.1466 (0.0029) |
+| eps 8 | 0.0128 (0.0014) | 0.0126 (0.0013) | 0.0142 (0.0012) | 0.0149 (0.0026) |
+| eps 4 | 0.0128 (0.0019) | 0.0136 (0.0016) | 0.0144 (0.0020) | 0.0153 (0.0034) |
+| eps 2 | 0.0113 (0.0018) | 0.0115 (0.0022) | 0.0121 (0.0013) | 0.0131 (0.0016) |
+| eps 1 | 0.0110 (0.0012) | 0.0110 (0.0014) | 0.0121 (0.0008) | 0.0120 (0.0008) |
+
+Non-DP targets, by reference setting (AUC / TPR at 1% FPR):
+
+| Reference setting | k = 1 | k = 4 |
+|-------------------|-------|-------|
+| No DP (matched) | 0.7917 / 0.1461 | 0.7956 / 0.1274 |
+| eps 8 | 0.7131 / 0.0687 | 0.7252 / 0.0766 |
+| eps 4 | 0.7047 / 0.0615 | 0.7199 / 0.0668 |
+| eps 2 | 0.7069 / 0.0528 | 0.7233 / 0.0555 |
+| eps 1 | 0.7240 / 0.0408 | 0.7415 / 0.0478 |
+
+DP targets by reference setting, AUC at k = 4 (rows: target setting, columns: reference setting):
+
+| Target | No DP refs | eps 8 refs | eps 4 refs | eps 2 refs | eps 1 refs |
+|--------|-----------|-----------|-----------|-----------|-----------|
+| eps 8 | 0.5282 | 0.5402 | 0.5375 | 0.5324 | 0.5261 |
+| eps 4 | 0.5246 | 0.5318 | 0.5308 | 0.5279 | 0.5233 |
+| eps 2 | 0.5175 | 0.5219 | 0.5216 | 0.5201 | 0.5169 |
+| eps 1 | 0.5067 | 0.5070 | 0.5063 | 0.5066 | 0.5065 |
+
+Tuning of *a* (mean AUC of the simulated attacks among the references, over the grid a = 0, 0.1, ..., 1): for non-DP references the AUC falls steadily from 0.7891 at a = 0 to 0.6930 at a = 1, so the best value is at the edge of the grid; for DP references the curves are almost flat (epsilon 8: 0.5321 - 0.5366, epsilon 4: 0.5262 - 0.5290, epsilon 2: 0.5154 - 0.5174, epsilon 1: 0.5061 - 0.5084), so the chosen *a* is close to arbitrary there.
+
+What this shows, and what it does not:
+
+- **The positive control is met.** On the non-DP targets with matched references RMIA reaches AUC 0.79 - 0.80 and TPR at 1% FPR 0.127 - 0.147, against 0.73 - 0.77 and 0.0105 - 0.0130 for the loss baseline on the same targets. TPR at 0.1% FPR is 0.025 at k = 1 and 0.065 at k = 8 (loss baseline: 0.0002 - 0.0014). The attack code therefore finds a strong signal where one exists.
+- **Effect of k.** AUC rises slightly with k for matched references (no DP: 0.7917 at k = 1, 0.8019 at k = 8; epsilon 8: 0.5357 to 0.5416; epsilon 4: 0.5279 to 0.5323) and is flat within the spread at epsilon 2 and 1. For the non-DP targets TPR at 1% FPR is not monotone in k (0.146, 0.132, 0.127, 0.147). The dip is larger than the spread across runs; it is not explained yet. One candidate that has not been checked is that RMIA scores are multiples of 1/10,000 and many records tie near the 1% FPR threshold.
+- **DP targets, matched references.** AUC is above 0.5 at every epsilon (0.5357 - 0.5416 at epsilon 8, 0.5279 - 0.5323 at epsilon 4, 0.5189 - 0.5210 at epsilon 2, 0.5062 - 0.5065 at epsilon 1). TPR at 1% FPR (0.0110 - 0.0153) and at 0.1% FPR (0.0009 - 0.0018) stay close to the random-scorer values, with no clear signal at low FPR.
+- **Compared with the loss baseline** (matched references, k = 1, against the mean of the 3 per-target loss AUCs, about 0.747 for no DP and about 0.524, 0.522, 0.516 and 0.506 for epsilon 8, 4, 2 and 1): RMIA is higher by about 0.044 for no DP, 0.012 at epsilon 8, 0.006 at epsilon 4, 0.003 at epsilon 2 and 0.000 at epsilon 1. Only the non-DP difference is clearly larger than the spread across runs; the DP differences are small and cannot be judged without a paired comparison.
+- **Reference mismatch, non-DP targets.** Any DP reference setting lowers the AUC (k = 1: from 0.7917 to 0.7047 - 0.7240) and TPR at 1% FPR (from 0.146 to 0.041 - 0.069); TPR falls steadily with the reference epsilon (0.0687, 0.0615, 0.0528, 0.0408), but the AUC does not (epsilon 1 references give 0.7240, more than epsilon 4 and 2 at 0.7047 and 0.7069). **This comparison is confounded:** the tuned *a* differs between reference settings (0, 0.9, 0.9, 0.8, 0.4), and on non-DP data the AUC depends strongly on *a*. Part of the mismatch effect, including the non-monotone AUC, may come from *a* and not from the references. This has not been isolated yet (section 8).
+- **Reference mismatch, DP targets.** The differences between reference settings are small. At epsilon 8 the matched references are best at k = 4 (0.5402, against 0.5261 - 0.5375 for the others). At epsilon 4 and 2 the epsilon 8 references (0.5318 and 0.5219) are as good as the matched ones (0.5308 and 0.5201), within the spread across runs (standard deviations 0.002 - 0.006 in these rows), while the non-DP and epsilon 1 references are lower by about 0.003 - 0.008. At epsilon 1 all five reference settings give 0.5063 - 0.5070.
+- RMIA's TPR at low FPR is close to chance on every DP target, as for the loss baseline. These results say nothing about LiRA, and a near-chance result is not evidence of privacy (section 9).
+
 ## 8. What is left to do
 
-1. **Write offline LiRA and offline RMIA** (`src/attacks/`). The loss baseline and the basic `src/metrics.py` are done; the paired bootstrap of differences still has to be added to `src/metrics.py`.
-2. **Non-DP end-to-end check:** the attacks must clearly work on the non-DP targets. The loss baseline separates members there by AUC but not at 1% FPR (section 7), so the check for LiRA and RMIA is whether they do better at low FPR; that is not known yet. Cross-check our RMIA against the official repository and compare RMIA with LiRA at k = 1 and 2.
-3. **Write `src/run_grid.py` and run the full attack grid**, and generate tables and log-scale ROC figures with uncertainty.
+1. **Write offline LiRA** (`src/attacks/`) with a runner like `src/run_rmia.py`, check it on the non-DP targets, and compare it with RMIA at k = 1 and 2.
+2. **Checks on the RMIA results before they go into the write-up:** (a) rerun the RMIA grid with one fixed *a* for all reference settings (for example `--a 0.3` and `--a 0`) to see how much of the mismatch effect on the non-DP targets, and of the non-monotone AUC across reference settings, comes from the per-setting *a*; (b) check how many RMIA scores tie at the 1% FPR operating point and whether that explains the non-monotone TPR at 1% FPR across k.
+3. **Paired bootstrap of differences** in `src/metrics.py` (matched against mismatched references, RMIA against the loss baseline, RMIA against LiRA), and log-scale ROC figures with uncertainty.
 4. **Write-up:** findings, limitations, related work.
 
 Under consideration, depending on the first LiRA and RMIA results on the DP targets (the loss baseline is close to chance there, section 7): more targets per epsilon (the split and subset generation can be extended without invalidating existing files), and extra epsilon levels such as 16 and 32 if epsilon 8 shows no detectable signal. The latter would change the original epsilon grid and needs instructor approval.
@@ -337,6 +411,9 @@ Optional stretch: KL-LiRA, then IMIA and BaVarIA if resources permit.
 - At strong privacy (small epsilon) the attacks may be close to chance for every setting. This will be reported as a finding, with the non-DP targets as a positive control, rather than as a failure.
 - TPR at 0.1% FPR depends on very few false positives and is noisy; AUC and TPR at 1% FPR are the primary metrics.
 - The confidence intervals reported so far come from resampling the records of a single target model. They do not capture variation across targets, splits or reference subsets, and there are only 3 targets per setting.
+- RMIA's parameter *a* is tuned per reference setting. For DP references the tuning curve is almost flat, so the chosen value is close to arbitrary, and it differs between reference settings; this can confound the comparison of reference settings (section 7).
+- The standard deviations in the RMIA tables are the spread across runs (3 targets x subset draws, only 3 runs at k = 8), not confidence intervals, and all runs share the same 3 targets per setting.
+- RMIA scores are multiples of 1/10,000 (the size of Z), so ties can affect TPR at low FPR. Our RMIA uses one query per image, plain softmax and the official trimmed mean, so its numbers are not comparable with the tables of the RMIA paper.
 - Models are small CNNs trained from scratch on 10,000 images with one fixed configuration for all epsilons, so low-epsilon accuracy is poor by design. Results apply to this setting and should not be extrapolated to other models, datasets or hyperparameters.
 - The training hyperparameters were selected from single runs of one reference model.
 
@@ -350,4 +427,4 @@ Optional stretch: KL-LiRA, then IMIA and BaVarIA if resources permit.
 6. *Imitative Membership Inference Attack* (IMIA). USENIX Security 2026.
 7. *Exponential-Family Membership Inference: From LiRA and RMIA to BaVarIA*. arXiv 2026.
 
-Papers 1 to 4 provide the core positioning; 1 and 2 are the attacks to be implemented (LiRA and RMIA are not written yet), 3 and 4 give context on empirical leakage versus formal DP guarantees and on sampling choices in DP-SGD, and 5 to 7 are related work or optional extensions.
+Papers 1 to 4 provide the core positioning; 1 and 2 are the attacks to be implemented (offline RMIA is written, offline LiRA is not yet), 3 and 4 give context on empirical leakage versus formal DP guarantees and on sampling choices in DP-SGD, and 5 to 7 are related work or optional extensions.

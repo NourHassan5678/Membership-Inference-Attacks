@@ -40,6 +40,34 @@ def test_fast_scores_match_outer_product(a, trim, transform_z):
     assert np.allclose(fast, slow)
 
 
+def _official_scores(target_x, ref_x, target_z, ref_z, offline_a, gamma, proptocut):
+    """Lines copied from the official implementation (single-query offline branch of
+    aggregate_signals in research/2024_rmia/main.py, ml_privacy_meter commit d327341)."""
+    from scipy.stats import trim_mean
+    mean_x = trim_mean(ref_x, proportiontocut=proptocut, axis=0)
+    mean_z = trim_mean(ref_z, proportiontocut=proptocut, axis=0)
+    prob_ratio_x = (target_x.ravel() / ((1+offline_a)/2 * mean_x + (1-offline_a) /2))
+    prob_ratio_z_rev = 1 / (target_z.ravel() / ((1+offline_a)/2 * mean_z + (1-offline_a) /2))
+    final_scores = np.outer(prob_ratio_x, prob_ratio_z_rev)
+    return ((final_scores > gamma) * 1.0).mean(1)
+
+
+@pytest.mark.parametrize("k", [1, 2, 4, 8])
+@pytest.mark.parametrize("a", [0.0, 0.3, 0.9, 1.0])
+def test_matches_official_implementation(k, a):
+    pytest.importorskip("scipy.stats")
+    rng = np.random.default_rng(k * 100 + int(a * 10))
+
+    def probs(size):  # members near 1, many tiny values, some in between
+        u = rng.random(size)
+        return np.where(u < 0.3, 1 - 10 ** rng.uniform(-8, -1, size),
+                        np.where(u < 0.5, 10 ** rng.uniform(-12, -2, size), rng.random(size)))
+
+    tx, tz, rx, rz = probs(1500), probs(2000), probs((k, 1500)), probs((k, 2000))
+    mine = rmia_scores(tx, rx, tz, rz, a, 2.0, 0.2, transform_z=True)
+    assert np.array_equal(mine, _official_scores(tx, rx, tz, rz, a, 2.0, 0.2))
+
+
 def test_strict_inequality_at_gamma():
     # Ratio_x = 2, Ratio_z = 1 -> ratio of ratios equals gamma = 2 exactly: not counted ('>')
     s = rmia_scores(np.array([1.0]), np.array([[0.5]]), np.array([0.5]), np.array([[0.5]]),
