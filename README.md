@@ -2,7 +2,7 @@
 
 A course project for *Preserving Privacy and Security for Data Analysis and ML*. It studies how well **membership inference attacks** work when the attacker has very little compute and does not know how the victim model was trained with **differential privacy (DP-SGD)**.
 
-> **Status (2026-12-09):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The metrics module, the loss-threshold baseline, offline RMIA and offline LiRA are written and have been run; RMIA and LiRA were run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8}, RMIA was rerun with a fixed parameter *a* as a sensitivity check, and LiRA was run with two test statistics (section 7). The paired bootstrap of differences is not implemented yet, so no difference between settings or attacks has a confidence interval.
+> **Status (2026-12-09):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The metrics module, the loss-threshold baseline, offline RMIA and offline LiRA are written and have been run; RMIA and LiRA were run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8}, RMIA was rerun with a fixed parameter *a* as a sensitivity check, and LiRA was run with two test statistics (section 7). Six notebooks in `notebooks/` run the training and the three attacks on Colab (section 6.2). The paired bootstrap of differences is not implemented yet, so no difference between settings or attacks has a confidence interval.
 
 ---
 
@@ -165,7 +165,12 @@ tests/
   test_rmia.py          synthetic-data tests for RMIA, including a comparison with the official scoring lines
   test_lira.py          synthetic-data tests for LiRA, including a comparison with the official offline scoring function
 notebooks/
-  train_dp_targets.ipynb  Colab runner for the 12 DP targets (resumable, with preflight and output checks)
+  train_dp_targets.ipynb   Colab runner for the 12 DP targets (resumable, with preflight and output checks)
+  train_nodp_targets.ipynb Colab runner for the 3 non-DP sanity targets
+  train_references.ipynb   Colab runner for the 40 reference models
+  loss_threshold.ipynb     runs the loss-threshold baseline on the saved targets
+  rmia.ipynb               runs offline RMIA over the full grid
+  lira.ipynb               runs offline LiRA over the full grid
 outputs/                saved logit files (kept on shared Drive, not committed)
 results/                tables written by the runners: loss_baseline.csv, rmia_runs.csv, rmia_summary.csv, rmia_tuned_a.csv, the fixed-a reruns rmia_a0_*.csv and rmia_a0.3_*.csv, and lira_runs.csv, lira_summary.csv, lira_two_sided_runs.csv, lira_two_sided_summary.csv
 ```
@@ -198,17 +203,28 @@ All 55 trained models are on Google Drive: [mia models (targets/ and references/
 
 To use them, download the two folders into `outputs/` in the repository root (the default output location), or into whichever folder you pass as `--out-dir` / `OUT_DIR`. On Colab you can instead add the shared folder to your own Drive and point `OUT_DIR` at it. Training then skips every model that is already present.
 
-### 6.2 Train on Colab (recommended)
+### 6.2 Run on Colab with the notebooks (recommended)
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_dp_targets.ipynb)
 
-`notebooks/train_dp_targets.ipynb` trains the 12 DP target models. Select a T4 GPU runtime and run all cells. It installs Opacus, mounts Google Drive, clones this repo, checks which models already exist, trains the missing ones, and finally checks the 12 output files against `configs/train_config.json` and `configs/splits.npz`.
+Six notebooks in `notebooks/` cover the whole pipeline. Each one does the same job as the command-line step listed next to it, so you can use either.
 
-- Set `OUT_DIR` in the configuration cell to the Drive folder where model files should be stored.
-- It is resumable: existing files are skipped, so after a disconnect re-run the notebook from the top.
+| Notebook | What it does | Command-line equivalent | Hardware | Open |
+|----------|--------------|-------------------------|----------|------|
+| `train_dp_targets.ipynb` | trains the 12 DP targets (epsilon 1, 2, 4, 8 x 3 splits) | 6.4, last step | GPU (T4) | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_dp_targets.ipynb) |
+| `train_nodp_targets.ipynb` | trains the 3 non-DP sanity targets | `--role target --setting nodp --all` (6.4) | GPU (T4) | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_nodp_targets.ipynb) |
+| `train_references.ipynb` | trains the 40 reference models (8 each for no DP and epsilon 1, 2, 4, 8) | `--role reference --setting all --all` (6.4) | GPU (T4) | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_references.ipynb) |
+| `loss_threshold.ipynb` | runs the loss-threshold baseline on the 15 targets | 6.5 | saved targets only | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/loss_threshold.ipynb) |
+| `rmia.ipynb` | runs offline RMIA | 6.6 | saved targets and references | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/rmia.ipynb) |
+| `lira.ipynb` | runs offline LiRA | 6.7 | saved targets and references | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/lira.ipynb) |
+
+Suggested order: the three training notebooks (or download the finished models, 6.1), then `loss_threshold`, `rmia` and `lira`. The three attack notebooks only read the saved `.npz` files, so they need no training and no GPU.
+
+`train_dp_targets.ipynb` in detail: select a T4 GPU runtime and run all cells. It installs Opacus, mounts Google Drive, clones this repo, checks which models already exist, trains the missing ones, and finally checks the 12 output files against `configs/train_config.json` and `configs/splits.npz`.
+
+- Set `OUT_DIR` in the configuration cell to the Drive folder where model files should be stored. Use the same folder for every notebook, so that the attack notebooks find the targets and references the training notebooks wrote (or the folders from 6.1).
+- Training is resumable: existing files are skipped, so after a disconnect re-run the notebook from the top.
 - The full log of each run is saved to `OUT_DIR/logs/`.
-
-This notebook covers the DP targets only. The references and the non-DP targets are trained with the commands in 6.4.
 
 ### 6.3 Train from the command line
 
@@ -229,6 +245,8 @@ python -m src.train --role target --setting all --all
 `--setting` is one of `nodp`, `eps1`, `eps2`, `eps4`, `eps8`, `all`. Use `--out-dir` to point at a shared folder (for example on Google Drive) and `--force` to overwrite an existing output. Reference indices run 0-7 and target split indices 0-2. In a Colab cell, put `!` in front of a single command, or use a `%%bash` cell for several.
 
 ### 6.4 Reproduce the full training grid (55 models)
+
+The same grid can be trained with the three training notebooks of 6.2 (`train_references.ipynb`, `train_nodp_targets.ipynb`, `train_dp_targets.ipynb`).
 
 ```bash
 OUT=/path/to/outputs     # on Colab, a folder on Drive, e.g. /content/drive/MyDrive/mia_outputs
@@ -254,7 +272,7 @@ Notes for anyone re-training:
 
 ### 6.5 Run the loss-threshold baseline
 
-Needs only the saved target files (CPU, no GPU):
+Needs only the saved target files (CPU, no GPU). Notebook version: `notebooks/loss_threshold.ipynb` (6.2).
 
 ```bash
 python -m src.run_loss_baseline --out-dir outputs --plot
@@ -268,7 +286,7 @@ python -m src.run_loss_baseline --out-dir outputs --plot
 
 ### 6.6 Run offline RMIA
 
-Needs only the saved target and reference files (CPU, no GPU). The full grid took 58 s on Colab.
+Needs only the saved target and reference files (CPU, no GPU). Notebook version: `notebooks/rmia.ipynb` (6.2). The full grid took 58 s on Colab.
 
 ```bash
 # full grid: 5 target settings x 5 reference settings x k in {1, 2, 4, 8}
@@ -288,7 +306,7 @@ python -m src.run_rmia --out-dir outputs --results-dir results --a 0.3 --tag rmi
 
 ### 6.7 Run offline LiRA
 
-Needs only the saved target and reference files (CPU, no GPU). The one-sided run took 36 s on Colab and the two-sided run 8 s.
+Needs only the saved target and reference files (CPU, no GPU). Notebook version: `notebooks/lira.ipynb` (6.2). The one-sided run took 36 s on Colab and the two-sided run 8 s.
 
 ```bash
 # full grid, one-sided test (default)
