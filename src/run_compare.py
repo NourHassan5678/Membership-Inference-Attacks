@@ -19,7 +19,8 @@ the population set Z and the choice of `a`.
 
 Comparisons (column `family`); a positive `diff` means the first term is larger:
   mismatch_penalty  matched refs - refs of setting `ref_setting`, at k
-  penalty_change    penalty at k - penalty at the smallest k (negative = it shrinks)
+  penalty_change    penalty at k - penalty at the smallest k (positive = matched refs
+                    gained more from extra references; negative = mismatched did)
   more_refs         largest k - smallest k, same references
   rmia_minus_lira   RMIA - LiRA, same target, references and k
   minus_loss        attack - loss-threshold baseline, same target
