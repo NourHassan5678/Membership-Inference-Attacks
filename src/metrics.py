@@ -76,3 +76,55 @@ def bootstrap_ci(scores, labels, n_boot=1000, seed=0, fprs=DEFAULT_FPRS, level=0
     return {k: (float(np.percentile([d[k] for d in draws], lo_q)),
                 float(np.percentile([d[k] for d in draws], hi_q)))
             for k in draws[0]}
+
+
+# ---------------------------------------------------------------------------
+# Paired bootstrap
+#
+# One resample of the audited records is a vector of counts (how often each record
+# was drawn). The SAME count matrix is used for every attack, setting and target, so
+# the difference between two of them is computed on identical records in every draw.
+# ---------------------------------------------------------------------------
+
+def bootstrap_weights(n, n_boot, seed=0):
+    """[1 + n_boot, n] record counts. Row 0 is all ones (the original sample)."""
+    rng = np.random.default_rng(seed)
+    w = np.ones((1 + n_boot, n), dtype=np.uint8)
+    for b in range(1, 1 + n_boot):
+        w[b] = np.bincount(rng.integers(0, n, size=n), minlength=n)
+    return w
+
+
+def weighted_metrics(scores, labels, weights, fprs=DEFAULT_FPRS, batch=50):
+    """AUC and TPR at each FPR for every row of `weights`.
+
+    Returns [len(weights), 1 + len(fprs)], columns: auc, then TPR in the order of `fprs`.
+    A row of weights gives the same values as `evaluate` on the records repeated that
+    many times.
+    """
+    scores, labels = _check(scores, labels)
+    order = np.argsort(-scores, kind="mergesort")
+    s, y = scores[order], labels[order]
+    last = np.r_[np.flatnonzero(np.diff(s)), len(s) - 1]  # last record of each tied group
+    out = np.empty((len(weights), 1 + len(fprs)))
+    for start in range(0, len(weights), batch):
+        w = np.take(weights[start:start + batch], order, axis=1)
+        total = np.cumsum(w, axis=1, dtype=np.int32)[:, last]
+        tps = np.cumsum(w * y, axis=1, dtype=np.int32)[:, last]
+        fps = total - tps
+        zero = np.zeros((len(w), 1))
+        tpr = np.hstack([zero, tps / tps[:, -1:]])
+        fpr = np.hstack([zero, fps / fps[:, -1:]])
+        stop = start + len(w)
+        out[start:stop, 0] = np.sum(np.diff(fpr, axis=1) * (tpr[:, 1:] + tpr[:, :-1]), axis=1) / 2.0
+        for j, alpha in enumerate(fprs):
+            idx = (fpr <= alpha).sum(axis=1) - 1
+            out[start:stop, 1 + j] = tpr[np.arange(len(w)), idx]
+    return out
+
+
+def percentile_interval(draws, level=0.95):
+    """(lo, hi) percentile interval over the first axis of `draws`."""
+    q = [(1 - level) / 2 * 100, (1 + level) / 2 * 100]
+    lo, hi = np.percentile(draws, q, axis=0)
+    return lo, hi

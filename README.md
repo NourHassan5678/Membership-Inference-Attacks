@@ -2,7 +2,7 @@
 
 A course project for *Preserving Privacy and Security for Data Analysis and ML*. It studies how well **membership inference attacks** work when the attacker has very little compute and does not know how the victim model was trained with **differential privacy (DP-SGD)**.
 
-> **Status (2026-12-09):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The metrics module, the loss-threshold baseline, offline RMIA and offline LiRA are written and have been run; RMIA and LiRA were run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8}, RMIA was rerun with a fixed parameter *a* as a sensitivity check, and LiRA was run with two test statistics (section 7). Six notebooks in `notebooks/` run the training and the three attacks on Colab (section 6.2). The paired bootstrap of differences is not implemented yet, so no difference between settings or attacks has a confidence interval.
+> **Status (2026-12-09):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The metrics module, the loss-threshold baseline, offline RMIA and offline LiRA are written and have been run; RMIA and LiRA were run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8}, RMIA was rerun with a fixed parameter *a* as a sensitivity check, and LiRA was run with two test statistics (section 7). Six notebooks in `notebooks/` run the training and the three attacks on Colab (section 6.2). The paired bootstrap of differences is implemented (`src/run_compare.py`, section 6.8) but its results are not reported here yet, so no difference in section 7 has a confidence interval.
 
 ---
 
@@ -117,7 +117,7 @@ For each combination of target setting, reference setting, k in {1, 2, 4, 8} and
 
 ### 3.6 Metrics
 
-ROC-AUC and TPR at 1% FPR (primary), TPR at 0.1% FPR (secondary, noisy because only about 10 false positives define the threshold), log-scale ROC curves, attack runtime and training GPU-hours. Uncertainty is meant to come from bootstrapping over records and from variation across targets and reference subsets. So far `src/metrics.py` implements only the bootstrap over records; the paired bootstrap of differences described in section 3.4 is not implemented yet. `src/run_rmia.py` reports the mean and standard deviation over runs (targets x reference-subset draws) of each cell; that is the spread across runs, not a confidence interval.
+ROC-AUC and TPR at 1% FPR (primary), TPR at 0.1% FPR (secondary, noisy because only about 10 false positives define the threshold), log-scale ROC curves, attack runtime and training GPU-hours. Uncertainty is meant to come from bootstrapping over records and from variation across targets and reference subsets. `src/metrics.py` implements the bootstrap over records for one model and the paired bootstrap of differences described in section 3.4 (run with `src/run_compare.py`, section 6.8). `src/run_rmia.py` reports the mean and standard deviation over runs (targets x reference-subset draws) of each cell; that is the spread across runs, not a confidence interval.
 
 ## 4. How the pipeline works
 
@@ -156,6 +156,7 @@ src/
   run_loss_baseline.py  runs the loss-threshold baseline on all saved targets
   run_rmia.py           runs offline RMIA over target settings x reference settings x k x subset draws
   run_lira.py           runs offline LiRA on the same grid and the same reference subsets as RMIA
+  run_compare.py        paired bootstrap of differences between settings, values of k and attacks
   attacks/
     loss.py             loss-threshold baseline (done)
     rmia.py             offline RMIA (done)
@@ -164,6 +165,7 @@ tests/
   test_loss_pipeline.py synthetic-data tests for the metrics, the loss attack and the baseline runner (no models needed)
   test_rmia.py          synthetic-data tests for RMIA, including a comparison with the official scoring lines
   test_lira.py          synthetic-data tests for LiRA, including a comparison with the official offline scoring function
+  test_compare.py       tests for the paired bootstrap and its runner
 notebooks/
   train_dp_targets.ipynb   Colab runner for the 12 DP targets (resumable, with preflight and output checks)
   train_nodp_targets.ipynb Colab runner for the 3 non-DP sanity targets
@@ -171,11 +173,10 @@ notebooks/
   loss_threshold.ipynb     runs the loss-threshold baseline on the saved targets
   rmia.ipynb               runs offline RMIA over the full grid
   lira.ipynb               runs offline LiRA over the full grid
+  compare.ipynb            runs the paired bootstrap
 outputs/                saved logit files (kept on shared Drive, not committed)
 results/                tables written by the runners: loss_baseline.csv, rmia_runs.csv, rmia_summary.csv, rmia_tuned_a.csv, the fixed-a reruns rmia_a0_*.csv and rmia_a0.3_*.csv, and lira_runs.csv, lira_summary.csv, lira_two_sided_runs.csv, lira_two_sided_summary.csv
 ```
-
-Still to be added: the paired bootstrap in `src/metrics.py`.
 
 ## 6. Setup and usage
 
@@ -323,6 +324,20 @@ python -m src.run_lira --out-dir outputs --results-dir results --target-settings
 - LiRA has no parameter to tune. Options: `--variance global|per_record` (per-record variance needs k >= 2, so k = 1 is skipped), `--center median|mean` (median as in the official code; identical to the mean for k <= 2), `--temperature`, `--ks`, `--draws`, `--labels-npy`, `--p-key`.
 - Output files, prefixed by `--tag` (default `lira`): `<tag>_runs.csv` and `<tag>_summary.csv`, with the same columns as for RMIA plus the test, variance and center used.
 - Tests are in `tests/test_lira.py` (`python -m pytest tests -q`).
+
+### 6.8 Paired bootstrap of differences
+
+Needs the saved target and reference files and the committed CSVs in `results/` (CPU, no GPU). Notebook version: `notebooks/compare.ipynb`.
+
+```bash
+python -m src.run_compare --out-dir outputs --results-dir results/compare
+```
+
+- Each of 1,000 resamples of the 20,000 audited records is shared by every attack, reference setting, k and target, so differences are paired.
+- Before writing, the runner checks that its recomputed metrics match `lira_runs.csv`, `rmia_runs.csv`, `rmia_a0.3_runs.csv` and `loss_baseline.csv`.
+- RMIA appears twice: `rmia_fixed` (a = 0.3, the default in the official code) and `rmia_tuned` (the tuned *a* of each reference setting). The choice of a = 0.3 as the main mismatch comparison was made after the point estimates were seen.
+- Output: `compare_differences.csv` (one row per comparison and metric) and `compare_cells.csv` (each setting with its interval).
+- The intervals cover sampling of the audited records for these trained models. They do not cover training randomness or the choice of targets, and there are many of them, so some will exclude zero by chance.
 
 ## 7. Progress so far
 
@@ -534,7 +549,7 @@ What this shows, and what it does not:
 ## 8. What is left to do
 
 1. **Remaining checks on the attack results:** (a) the non-monotone TPR at 1% FPR across k for RMIA on the non-DP targets is not explained (ties are ruled out on one target, section 7); a cheap next step is to look at the per-run values in `rmia_runs.csv` by reference subset; (b) for LiRA on the non-DP targets, DP references give a higher AUC but a much lower TPR at 1% FPR than matched references at small k (section 7), which has not been investigated.
-2. **Paired bootstrap of differences** in `src/metrics.py` (matched against mismatched references, RMIA against the loss baseline, RMIA against LiRA), and log-scale ROC figures with uncertainty.
+2. **Report the paired bootstrap results** (section 6.8) and add log-scale ROC figures with uncertainty.
 3. **Write-up:** findings, limitations, related work.
 
 Under consideration, depending on how the LiRA and RMIA results on the DP targets are read (section 7: matched references give an AUC above 0.5 at every epsilon, while TPR at low FPR is close to chance for all three attacks): more targets per epsilon (the split and subset generation can be extended without invalidating existing files), and extra epsilon levels such as 16 and 32 if epsilon 8 shows no detectable signal. The latter would change the original epsilon grid and needs instructor approval.
