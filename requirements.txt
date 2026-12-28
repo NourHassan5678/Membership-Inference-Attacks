@@ -1,0 +1,10 @@
+# Training and attacks. Colab already has torch, torchvision, numpy, pandas, scipy and matplotlib.
+numpy
+torch
+torchvision
+opacus==1.6.0       # version used to train the DP targets
+pandas              # notebooks
+matplotlib          # run_loss_baseline --plot
+# tests
+pytest
+scipy               # test_lira.py

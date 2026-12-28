@@ -143,8 +143,9 @@ Training jobs are **resumable**: a job whose output file already exists is skipp
 ## 5. Repository layout
 
 ```
+requirements.txt        Python packages
 configs/
-  splits.npz            fixed P / R / Z split and the 3 target member sets
+  splits.npz            fixed P / R / Z split and 6 target member sets (results in section 7 use the first 3)
   ref_subsets.npz       the 8 reference training subsets of R
   train_config.json     the frozen training configuration
 src/
@@ -166,6 +167,7 @@ tests/
   test_rmia.py          synthetic-data tests for RMIA, including a comparison with the official scoring lines
   test_lira.py          synthetic-data tests for LiRA, including a comparison with the official offline scoring function
   test_compare.py       tests for the paired bootstrap and its runner
+  test_data.py          checks that extending the target splits keeps the existing ones
 notebooks/
   train_dp_targets.ipynb   Colab runner for the 12 DP targets (resumable, with preflight and output checks)
   train_nodp_targets.ipynb Colab runner for the 3 non-DP sanity targets
@@ -174,6 +176,7 @@ notebooks/
   rmia.ipynb               runs offline RMIA over the full grid
   lira.ipynb               runs offline LiRA over the full grid
   compare.ipynb            runs the paired bootstrap
+  attacks_6splits.ipynb    runs every attack and the bootstrap on 6 target splits
 outputs/                saved logit files (kept on shared Drive, not committed)
 results/                tables written by the runners: loss_baseline.csv, rmia_runs.csv, rmia_summary.csv, rmia_tuned_a.csv, the fixed-a reruns rmia_a0_*.csv and rmia_a0.3_*.csv, and lira_runs.csv, lira_summary.csv, lira_two_sided_runs.csv, lira_two_sided_summary.csv, the no-trimming check rmia_a0.3_trim0_*.csv, and compare/ with compare_differences.csv and compare_cells.csv
 ```
@@ -183,7 +186,7 @@ results/                tables written by the runners: loss_baseline.csv, rmia_r
 Dependencies: Python 3, PyTorch, torchvision, Opacus, NumPy. A GPU is needed for practical training times (the logs in section 7 are from a Colab Tesla T4).
 
 ```bash
-pip install torch torchvision opacus numpy
+pip install -r requirements.txt
 ```
 
 CIFAR-10 is downloaded automatically into `data/` the first time a model is trained.

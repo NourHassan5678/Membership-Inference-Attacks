@@ -2,7 +2,7 @@
 (plan section 5.1). Resumable: skips any job whose output file already exists.
 
 Settings: nodp, eps1, eps2, eps4, eps8   (DP via Opacus, delta from config)
-Roles:    target    -> member set = target_members[idx]   (idx 0..2)
+Roles:    target    -> member set = target_members[idx]   (idx 0..5)
           reference -> member set = ref_subsets[idx]      (idx 0..7)
 
 Run from the repo root, e.g.
@@ -194,7 +194,7 @@ def main():
     ap.add_argument("--role", required=True, choices=["target", "reference"])
     ap.add_argument("--setting", required=True, choices=list(SETTINGS) + ["all"])
     g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--idx", type=int, help="target split (0-2) or reference subset (0-7)")
+    g.add_argument("--idx", type=int, help="target split (0-5) or reference subset (0-7)")
     g.add_argument("--all", action="store_true", help="all indices for this role")
     ap.add_argument("--out-dir", default=str(ROOT / "outputs"))
     ap.add_argument("--force", action="store_true", help="overwrite an existing output")
