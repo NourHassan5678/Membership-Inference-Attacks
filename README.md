@@ -2,7 +2,7 @@
 
 A course project for *Preserving Privacy and Security for Data Analysis and ML*. It studies how well **membership inference attacks** work when the attacker has very little compute and does not know how the victim model was trained with **differential privacy (DP-SGD)**.
 
-> **Status (2026-12-24):** all training is done: 55 of 55 models (40 references, 3 non-DP sanity targets, 12 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The metrics module, the loss-threshold baseline, offline RMIA and offline LiRA are written and have been run; RMIA and LiRA were run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8}, RMIA was rerun with a fixed parameter *a* as a sensitivity check, and LiRA was run with two test statistics (section 7). Six notebooks in `notebooks/` run the training and the three attacks on Colab (section 6.2). The paired bootstrap of differences (`src/run_compare.py`, section 6.8) has been run with 1,000 resamples, and its results are at the end of section 7. Log-scale ROC figures and the write-up are still to do.
+> **Status (2026-12-28):** all training is done: 70 of 70 models (40 references, 6 non-DP sanity targets, 24 DP targets) are trained and saved; the model files are on Google Drive (section 6.1). The loss-threshold baseline, offline RMIA, offline LiRA and the paired bootstrap of differences have been run on all 30 targets (6 per setting; section 7). Two side checks, the two-sided LiRA score and RMIA without trimming, have only been run on the first 3 target splits and are labelled so. Log-scale ROC figures and the write-up are still to do.
 
 ---
 
@@ -96,11 +96,13 @@ These values were chosen from small sweeps of single runs and then frozen for th
 
 | Group | Settings | Models per setting | Total | Status |
 |-------|----------|--------------------|-------|--------|
-| Targets | epsilon 1, 2, 4, 8 | 3 | 12 | **done** |
-| Targets (non-DP sanity check) | no DP | 3 | 3 | **done** |
+| Targets | epsilon 1, 2, 4, 8 | 6 | 24 | **done** |
+| Targets (non-DP sanity check) | no DP | 6 | 6 | **done** |
 | References | epsilon 1, 2, 4, 8 and no DP | 8 | 40 | **done** |
 
 **Paired splits.** Target *i* at every epsilon (and no DP) trains on the same member/non-member split *i*. Reference *j* at every setting trains on the same subset *j* of R. A matched and a mismatched reference therefore differ only in their DP setting, not in their data. The consequence is that results at different epsilons are *paired*, and comparisons are made by bootstrapping paired differences.
+
+**Number of target splits.** The grid started with 3 target splits. Splits 3 - 5 were added after the 3-split results had been seen; the attack code and its settings were not changed, and the member sets of splits 0 - 2 are identical to before. Each split is a random half of the same pool P, so the splits overlap and are not independent datasets.
 
 The non-DP targets are a **positive control**: the attacks must clearly work on them, otherwise the attack code is broken.
 
@@ -145,7 +147,7 @@ Training jobs are **resumable**: a job whose output file already exists is skipp
 ```
 requirements.txt        Python packages
 configs/
-  splits.npz            fixed P / R / Z split and 6 target member sets (results in section 7 use the first 3)
+  splits.npz            fixed P / R / Z split and 6 target member sets
   ref_subsets.npz       the 8 reference training subsets of R
   train_config.json     the frozen training configuration
 src/
@@ -169,8 +171,8 @@ tests/
   test_compare.py       tests for the paired bootstrap and its runner
   test_data.py          checks that extending the target splits keeps the existing ones
 notebooks/
-  train_dp_targets.ipynb   Colab runner for the 12 DP targets (resumable, with preflight and output checks)
-  train_nodp_targets.ipynb Colab runner for the 3 non-DP sanity targets
+  train_dp_targets.ipynb   Colab runner for the 24 DP targets (resumable, with preflight and output checks)
+  train_nodp_targets.ipynb Colab runner for the 6 non-DP sanity targets
   train_references.ipynb   Colab runner for the 40 reference models
   loss_threshold.ipynb     runs the loss-threshold baseline on the saved targets
   rmia.ipynb               runs offline RMIA over the full grid
@@ -199,10 +201,10 @@ python -m src.data
 
 ### 6.1 Use the trained models (no training needed)
 
-All 55 trained models are on Google Drive: [mia models (targets/ and references/)](https://drive.google.com/drive/folders/1xZEk-EqwhXghpCvIPSNEhsAS1Jm3VPdL?usp=sharing).
+The trained models (70 in the full grid) are on Google Drive: [mia models (targets/ and references/)](https://drive.google.com/drive/folders/1xZEk-EqwhXghpCvIPSNEhsAS1Jm3VPdL?usp=sharing).
 
 - `references/` holds the 40 reference models, named `<setting>_ref<j>.npz` (for example `eps8_ref0.npz`).
-- `targets/` holds the 15 target models, named `<setting>_split<i>.npz` (for example `eps4_split2.npz`).
+- `targets/` holds the target models (30 in the full grid), named `<setting>_split<i>.npz` (for example `eps4_split5.npz`).
 - Each `.npz` contains `logits`, `train_mask` and `meta` (see section 4 for the exact contents).
 
 To use them, download the two folders into `outputs/` in the repository root (the default output location), or into whichever folder you pass as `--out-dir` / `OUT_DIR`. On Colab you can instead add the shared folder to your own Drive and point `OUT_DIR` at it. Training then skips every model that is already present.
@@ -211,20 +213,22 @@ To use them, download the two folders into `outputs/` in the repository root (th
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_dp_targets.ipynb)
 
-Six notebooks in `notebooks/` cover the whole pipeline. Each one does the same job as the command-line step listed next to it, so you can use either.
+Eight notebooks are in `notebooks/`. Each one does the same job as the command-line step listed next to it, so you can use either.
 
 | Notebook | What it does | Command-line equivalent | Hardware | Open |
 |----------|--------------|-------------------------|----------|------|
-| `train_dp_targets.ipynb` | trains the 12 DP targets (epsilon 1, 2, 4, 8 x 3 splits) | 6.4, last step | GPU (T4) | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_dp_targets.ipynb) |
-| `train_nodp_targets.ipynb` | trains the 3 non-DP sanity targets | `--role target --setting nodp --all` (6.4) | GPU (T4) | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_nodp_targets.ipynb) |
+| `train_dp_targets.ipynb` | trains the 24 DP targets (epsilon 1, 2, 4, 8 x 6 splits) | 6.4, last step | GPU (T4) | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_dp_targets.ipynb) |
+| `train_nodp_targets.ipynb` | trains the 6 non-DP sanity targets | `--role target --setting nodp --all` (6.4) | GPU (T4) | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_nodp_targets.ipynb) |
 | `train_references.ipynb` | trains the 40 reference models (8 each for no DP and epsilon 1, 2, 4, 8) | `--role reference --setting all --all` (6.4) | GPU (T4) | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_references.ipynb) |
-| `loss_threshold.ipynb` | runs the loss-threshold baseline on the 15 targets | 6.5 | saved targets only | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/loss_threshold.ipynb) |
+| `loss_threshold.ipynb` | runs the loss-threshold baseline on the saved targets | 6.5 | saved targets only | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/loss_threshold.ipynb) |
 | `rmia.ipynb` | runs offline RMIA | 6.6 | saved targets and references | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/rmia.ipynb) |
 | `lira.ipynb` | runs offline LiRA | 6.7 | saved targets and references | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/lira.ipynb) |
+| `compare.ipynb` | runs the paired bootstrap | 6.8 | saved targets and references, CPU | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/compare.ipynb) |
+| `attacks_6splits.ipynb` | runs every attack and the bootstrap on all 6 target splits | 6.5 - 6.8 | saved targets and references, CPU | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/attacks_6splits.ipynb) |
 
-Suggested order: the three training notebooks (or download the finished models, 6.1), then `loss_threshold`, `rmia` and `lira`. The three attack notebooks only read the saved `.npz` files, so they need no training and no GPU.
+Suggested order: the three training notebooks (or download the finished models, 6.1), then `loss_threshold`, `rmia` and `lira`. The attack and comparison notebooks only read the saved `.npz` files, so they need no training and no GPU.
 
-`train_dp_targets.ipynb` in detail: select a T4 GPU runtime and run all cells. It installs Opacus, mounts Google Drive, clones this repo, checks which models already exist, trains the missing ones, and finally checks the 12 output files against `configs/train_config.json` and `configs/splits.npz`.
+`train_dp_targets.ipynb` in detail: select a T4 GPU runtime and run all cells. It installs Opacus, mounts Google Drive, clones this repo, checks which models already exist, trains the missing ones, and finally checks the 24 output files against `configs/train_config.json` and `configs/splits.npz`.
 
 - Set `OUT_DIR` in the configuration cell to the Drive folder where model files should be stored. Use the same folder for every notebook, so that the attack notebooks find the targets and references the training notebooks wrote (or the folders from 6.1).
 - Training is resumable: existing files are skipped, so after a disconnect re-run the notebook from the top.
@@ -246,9 +250,9 @@ python -m src.train --role reference --setting all --all
 python -m src.train --role target --setting all --all
 ```
 
-`--setting` is one of `nodp`, `eps1`, `eps2`, `eps4`, `eps8`, `all`. Use `--out-dir` to point at a shared folder (for example on Google Drive) and `--force` to overwrite an existing output. Reference indices run 0-7 and target split indices 0-2. In a Colab cell, put `!` in front of a single command, or use a `%%bash` cell for several.
+`--setting` is one of `nodp`, `eps1`, `eps2`, `eps4`, `eps8`, `all`. Use `--out-dir` to point at a shared folder (for example on Google Drive) and `--force` to overwrite an existing output. Reference indices run 0-7 and target split indices 0-5. In a Colab cell, put `!` in front of a single command, or use a `%%bash` cell for several.
 
-### 6.4 Reproduce the full training grid (55 models)
+### 6.4 Reproduce the full training grid (70 models)
 
 The same grid can be trained with the three training notebooks of 6.2 (`train_references.ipynb`, `train_nodp_targets.ipynb`, `train_dp_targets.ipynb`).
 
@@ -258,10 +262,10 @@ OUT=/path/to/outputs     # on Colab, a folder on Drive, e.g. /content/drive/MyDr
 # 40 references: 8 each for nodp, eps1, eps2, eps4, eps8
 python -m src.train --role reference --setting all --all --out-dir $OUT
 
-# 3 non-DP sanity targets
+# 6 non-DP sanity targets
 python -m src.train --role target --setting nodp --all --out-dir $OUT
 
-# 12 DP targets: 3 splits for each epsilon (or run notebooks/train_dp_targets.ipynb)
+# 24 DP targets: 6 splits for each epsilon (or run notebooks/train_dp_targets.ipynb)
 for s in eps1 eps2 eps4 eps8; do
   python -m src.train --role target --setting $s --all --out-dir $OUT
 done
@@ -271,7 +275,7 @@ Notes for anyone re-training:
 
 - The training configuration is read from `configs/train_config.json` and must not be changed between models; every model in the grid uses the same one.
 - Seeds follow from `seed_base` in the config: target split *i* uses `seed_base + i` and reference *j* uses `seed_base + 100 + j`.
-- The training times recorded in the logs add up to under two hours on a T4 for all 55 models, not counting setup and data loading.
+- The training times recorded in the logs add up to about 2.3 hours on a T4 for all 70 models, not counting setup and data loading.
 - Whether re-training reproduces the saved logits bit for bit (across runs, GPUs or library versions) has not been checked.
 
 ### 6.5 Run the loss-threshold baseline
@@ -290,7 +294,7 @@ python -m src.run_loss_baseline --out-dir outputs --plot
 
 ### 6.6 Run offline RMIA
 
-Needs only the saved target and reference files (CPU, no GPU). Notebook version: `notebooks/rmia.ipynb` (6.2). The full grid took 58 s on Colab.
+Needs only the saved target and reference files (CPU, no GPU). Notebook version: `notebooks/rmia.ipynb` (6.2). The full grid on 6 target splits took 59 s on Colab.
 
 ```bash
 # full grid: 5 target settings x 5 reference settings x k in {1, 2, 4, 8}
@@ -313,7 +317,7 @@ python -m src.run_rmia --out-dir outputs --results-dir results --a 0.3 --trim 0 
 
 ### 6.7 Run offline LiRA
 
-Needs only the saved target and reference files (CPU, no GPU). Notebook version: `notebooks/lira.ipynb` (6.2). The one-sided run took 36 s on Colab and the two-sided run 8 s.
+Needs only the saved target and reference files (CPU, no GPU). Notebook version: `notebooks/lira.ipynb` (6.2). The one-sided run on 6 target splits took 15 s on Colab (the two-sided run took 8 s on 3 splits).
 
 ```bash
 # full grid, one-sided test (default)
@@ -333,7 +337,7 @@ python -m src.run_lira --out-dir outputs --results-dir results --target-settings
 
 ### 6.8 Paired bootstrap of differences
 
-Needs the saved target and reference files and the committed CSVs in `results/` (CPU, no GPU). Notebook version: `notebooks/compare.ipynb`.
+Needs the saved target and reference files and the committed CSVs in `results/` (CPU, no GPU). Notebook version: `notebooks/compare.ipynb`. On 6 target splits it took about 55 minutes on Colab CPU.
 
 ```bash
 python -m src.run_compare --out-dir outputs --results-dir results/compare
@@ -352,25 +356,25 @@ python -m src.run_compare --out-dir outputs --results-dir results/compare
 - Fixed data splits and reference subsets generated, validated and committed.
 - GroupNorm CNN and the shared training configuration chosen and frozen.
 - Training and export pipeline (`src/train.py`) working for both non-DP and Opacus DP training, with achieved epsilon checked against the target.
-- **All 55 models trained and saved:** 40 references (8 each at epsilon 1, 2, 4, 8 and no DP), 3 non-DP sanity targets, and 12 DP targets (epsilon 1, 2, 4, 8 x 3 splits).
+- **All 70 models trained and saved:** 40 references (8 each at epsilon 1, 2, 4, 8 and no DP), 6 non-DP sanity targets, and 24 DP targets (epsilon 1, 2, 4, 8 x 6 splits).
 - `src/metrics.py`, `src/logit_store.py`, the loss-threshold attack (`src/attacks/loss.py`) and its runner (`src/run_loss_baseline.py`) are written, with synthetic-data tests in `tests/`.
-- The loss-threshold baseline was run on all 15 targets (3 non-DP, 12 DP); the built-in label-order check passed. Results are below.
-- Offline RMIA (`src/attacks/rmia.py`, `src/run_rmia.py`, `tests/test_rmia.py`) is written and was run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8} (1,200 runs). Results are below.
-- Offline LiRA (`src/attacks/lira.py`, `src/run_lira.py`, `tests/test_lira.py`) is written and was run on all 15 targets against all 5 reference settings for k in {1, 2, 4, 8}, with the one-sided test and with the official code's two-sided score (1,200 runs each). Results are below.
-- The 12 DP target files were checked after training: metadata and training configuration match `configs/train_config.json`, `train_mask` equals the member set in `configs/splits.npz`, logits have shape [60000, 10] and are finite, and the achieved epsilon is at or just below the target (within 0.5%).
+- The loss-threshold baseline was run on all 30 targets (6 non-DP, 24 DP); the built-in label-order check passed. Results are below.
+- Offline RMIA (`src/attacks/rmia.py`, `src/run_rmia.py`, `tests/test_rmia.py`) is written and was run on all 30 targets against all 5 reference settings for k in {1, 2, 4, 8} (2,400 runs). Results are below.
+- Offline LiRA (`src/attacks/lira.py`, `src/run_lira.py`, `tests/test_lira.py`) is written and was run on all 30 targets against all 5 reference settings for k in {1, 2, 4, 8} with the one-sided test (2,400 runs), and on the 15 targets of splits 0 - 2 with the official code's two-sided score (1,200 runs). Results are below.
+- All 30 target files were checked after training: metadata and training configuration match `configs/train_config.json`, `train_mask` equals the member set in `configs/splits.npz`, logits have shape [60000, 10] and are finite, and each DP model's achieved epsilon is at or just below the target.
 - The paired bootstrap of differences (`src/run_compare.py`) was run with 1,000 resamples on all three attacks and the loss baseline; results are at the end of this section and in `results/compare/`.
 
-**Training results.** Summary of the training logs of all 55 runs, as recorded in each model's metadata. Ranges are min - max over the runs in the row. The gap column is accuracy on the model's own training members minus accuracy on the records of P it never trained on, in percentage points.
+**Training results.** Summary of the training logs of all 70 runs, as recorded in each model's metadata. Ranges are min - max over the runs in the row. The gap column is accuracy on the model's own training members minus accuracy on the records of P it never trained on, in percentage points.
 
 Targets:
 
 | Setting | Runs | Achieved epsilon | Noise multiplier | Test accuracy (Z) | Accuracy on own members | Accuracy on P non-members | Gap (points) | Time per model (T4) |
 |---------|------|------------------|------------------|-------------------|-------------------------|---------------------------|--------------|---------------------|
-| No DP | 3 | n/a | n/a | 0.663 - 0.688 | 1.000 | 0.664 - 0.697 | 30.3 - 33.6 | 57 - 64 s |
-| eps 8 | 3 | 7.992 | 1.252 | 0.521 - 0.536 | 0.554 - 0.572 | 0.525 - 0.534 | 2.9 - 4.4 | 134 - 136 s |
-| eps 4 | 3 | 3.993 | 2.012 | 0.465 - 0.487 | 0.493 - 0.513 | 0.471 - 0.484 | 2.2 - 3.8 | 133 - 136 s |
-| eps 2 | 3 | 1.994 | 3.535 | 0.391 - 0.396 | 0.405 - 0.420 | 0.388 - 0.399 | 1.1 - 2.7 | 133 - 136 s |
-| eps 1 | 3 | 0.995 | 6.523 | 0.266 - 0.282 | 0.274 - 0.285 | 0.268 - 0.280 | 0.5 - 0.9 | 134 s |
+| No DP | 6 | n/a | n/a | 0.663 - 0.688 | 1.000 | 0.660 - 0.697 | 30.3 - 34.0 | 57 - 64 s |
+| eps 8 | 6 | 7.992 | 1.252 | 0.521 - 0.536 | 0.554 - 0.577 | 0.517 - 0.539 | 2.9 - 4.7 | 131 - 136 s |
+| eps 4 | 6 | 3.993 | 2.012 | 0.465 - 0.489 | 0.493 - 0.517 | 0.466 - 0.489 | 2.1 - 4.7 | 130 - 136 s |
+| eps 2 | 6 | 1.994 | 3.535 | 0.391 - 0.400 | 0.405 - 0.420 | 0.388 - 0.399 | 1.1 - 2.7 | 130 - 136 s |
+| eps 1 | 6 | 0.995 | 6.523 | 0.266 - 0.282 | 0.274 - 0.291 | 0.268 - 0.280 | -0.1 - 1.1 | 130 - 134 s |
 
 References:
 
@@ -385,69 +389,69 @@ References:
 What this shows, and what it does not:
 
 - The accounting works: the achieved epsilon lands within about 1% below the requested value in every DP run, and the noise multiplier is the same for every model at a given epsilon.
-- Non-DP models memorize their training data completely (100% accuracy on their own members in all 11 non-DP runs, final training loss of order 0.001 or lower in the logs checked) while reaching about 66 - 70% on unseen data. This large gap is why a strong membership signal is expected on the non-DP targets.
-- As epsilon decreases, accuracy drops sharply and the member / non-member gap shrinks, from about 3 - 4 points at epsilon 8 to about one point or less at epsilon 1. The DP targets fall in the same range as the references at each epsilon, with some spread between splits and seeds.
-- **The gap is only a proxy.** With 10,000 members and 10,000 non-members per target, a rough binomial estimate puts the sampling noise on the gap at about 0.6 - 0.7 points, so at epsilon 1 (and for some epsilon 2 models) it cannot be told apart from zero. Whether the attacks succeed, and how mismatch changes that, is the actual experiment; only the loss-threshold baseline has been run so far (below).
+- Non-DP models memorize their training data completely (100% accuracy on their own members in all 14 non-DP runs, final training loss of order 0.001 or lower in the logs checked) while reaching about 66 - 70% on unseen data. This large gap is why a strong membership signal is expected on the non-DP targets.
+- As epsilon decreases, accuracy drops sharply and the member / non-member gap shrinks, from about 3 - 5 points at epsilon 8 to about one point or less in most models at epsilon 1. The DP targets fall in the same range as the references at each epsilon, with some spread between splits and seeds.
+- **The gap is only a proxy.** With 10,000 members and 10,000 non-members per target, a rough binomial estimate puts the sampling noise on the gap at about 0.6 - 0.7 points, so at epsilon 1 (and for some epsilon 2 models) it cannot be told apart from zero. Whether the attacks succeed, and how mismatch changes that, is the actual experiment (below).
 
-**Loss-threshold baseline results.** The baseline was run on all 15 targets (3 per setting). Scores are computed on the 20,000 audited records of P; a record's member label is whether that target trained on it. Ranges are min - max over the 3 target splits of each setting. Per-target values with 95% bootstrap confidence intervals (resampling records, 1,000 draws) are in `loss_baseline.csv`. A random scorer gets TPR equal to the FPR (0.01 and 0.001 here).
+**Loss-threshold baseline results.** The baseline was run on all 30 targets (6 per setting). Scores are computed on the 20,000 audited records of P; a record's member label is whether that target trained on it. Ranges are min - max over the 6 target splits of each setting. Per-target values with 95% bootstrap confidence intervals (resampling records, 1,000 draws) are in `loss_baseline.csv`. A random scorer gets TPR equal to the FPR (0.01 and 0.001 here).
 
 | Setting | AUC | TPR at 1% FPR | TPR at 0.1% FPR |
 |---------|-----|---------------|-----------------|
-| No DP | 0.7321 - 0.7648 | 0.0105 - 0.0130 | 0.0002 - 0.0014 |
-| eps 8 | 0.5196 - 0.5304 | 0.0104 - 0.0128 | 0.0008 - 0.0015 |
-| eps 4 | 0.5167 - 0.5267 | 0.0108 - 0.0121 | 0.0008 - 0.0020 |
-| eps 2 | 0.5114 - 0.5197 | 0.0109 - 0.0139 | 0.0014 - 0.0021 |
-| eps 1 | 0.5025 - 0.5077 | 0.0067 - 0.0130 | 0.0002 - 0.0028 |
+| No DP | 0.7321 - 0.7677 | 0.0096 - 0.0130 | 0.0001 - 0.0015 |
+| eps 8 | 0.5196 - 0.5304 | 0.0096 - 0.0142 | 0.0006 - 0.0016 |
+| eps 4 | 0.5141 - 0.5282 | 0.0082 - 0.0127 | 0.0007 - 0.0020 |
+| eps 2 | 0.5114 - 0.5197 | 0.0087 - 0.0139 | 0.0012 - 0.0021 |
+| eps 1 | 0.5025 - 0.5101 | 0.0067 - 0.0130 | 0.0002 - 0.0028 |
 
 What this shows, and what it does not:
 
 - On the non-DP targets the loss baseline separates members from non-members on average: AUC 0.73 - 0.77, with the lower end of every per-target 95% interval above 0.72.
-- It does not do so at the low-FPR end: TPR at 1% FPR is 0.0105 - 0.0130 and TPR at 0.1% FPR is 0.0002 - 0.0014, about what a random scorer would give. So for the primary metric TPR at 1% FPR, the non-DP positive control is not yet met by this baseline.
+- It does not do so at the low-FPR end: TPR at 1% FPR is 0.0096 - 0.0130 and TPR at 0.1% FPR is 0.0001 - 0.0015, about what a random scorer would give. So for the primary metric TPR at 1% FPR, the non-DP positive control is not met by this baseline.
 - Diagnostic on one non-DP target (split 0): among the audited records with the lowest loss, the fraction that are members is 0.540 (lowest 1%), 0.541 (5%), 0.560 (10%), 0.608 (25%) and 0.674 (50%), against 0.5 over all records. Even the lowest-loss records are only slightly more likely to be members than not. A plausible reason is that many non-members also get very low loss, but this was not tested directly, and the diagnostic was run on this one target only.
-- On the DP targets the AUC decreases with epsilon, from 0.5196 - 0.5304 at epsilon 8 to 0.5025 - 0.5077 at epsilon 1. At epsilon 1 the lower end of the per-target 95% interval is 0.495 - 0.500 for all three targets, so it cannot be told apart from 0.5; at epsilon 2, 4 and 8 it is above 0.5 for every target.
-- On the DP targets, TPR at 1% FPR (0.0067 - 0.0139) stays close to the 0.01 of a random scorer, with no consistent trend with epsilon. A rough estimate of the sampling noise at this threshold is about 0.001 - 0.0015.
+- On the DP targets the AUC decreases with epsilon, from 0.5196 - 0.5304 at epsilon 8 to 0.5025 - 0.5101 at epsilon 1. At epsilon 1 the per-target 95% interval includes 0.5 for 5 of the 6 targets (the sixth has a lower end of 0.501); at epsilon 2, 4 and 8 it is above 0.5 for every target.
+- On the DP targets, TPR at 1% FPR (0.0067 - 0.0142) stays close to the 0.01 of a random scorer, with no consistent trend with epsilon. A rough estimate of the sampling noise at this threshold is about 0.001 - 0.0015.
 - This is the only one of the three attacks that uses no reference models. These results say nothing about LiRA or RMIA, and a near-chance result is not evidence of privacy (section 9).
 
-**Offline RMIA results.** Each cell is the mean over runs of 3 targets x up to 5 random reference subsets of size k (k = 8 has one subset, so 3 runs); the number in brackets is the standard deviation over those runs. It mixes variation across targets and across reference subsets and is not a confidence interval. gamma = 2. The parameter *a* was tuned per reference setting: 0 for no DP, 0.9 for epsilon 8, 0.9 for epsilon 4, 0.8 for epsilon 2 and 0.4 for epsilon 1. The full grid (all 100 target x reference x k cells and the 1,200 individual runs) is in `rmia_summary.csv` and `rmia_runs.csv`. A random scorer gets TPR 0.01 at 1% FPR and 0.001 at 0.1% FPR.
+**Offline RMIA results.** Each cell is the mean over runs of 6 targets x up to 5 random reference subsets of size k (k = 8 has one subset, so 6 runs); the number in brackets is the standard deviation over those runs. It mixes variation across targets and across reference subsets and is not a confidence interval. gamma = 2. The parameter *a* was tuned per reference setting: 0 for no DP, 0.9 for epsilon 8, 0.9 for epsilon 4, 0.8 for epsilon 2 and 0.4 for epsilon 1 (it depends on the references only, so adding targets does not change it). The full grid (all 100 target x reference x k cells and the 2,400 individual runs) is in `rmia_summary.csv` and `rmia_runs.csv`. A random scorer gets TPR 0.01 at 1% FPR and 0.001 at 0.1% FPR.
 
 Matched references (reference setting = target setting), AUC:
 
 | Setting | k = 1 | k = 2 | k = 4 | k = 8 |
 |---------|-------|-------|-------|-------|
-| No DP | 0.7917 (0.0087) | 0.7945 (0.0090) | 0.7956 (0.0084) | 0.8019 (0.0101) |
-| eps 8 | 0.5357 (0.0045) | 0.5386 (0.0051) | 0.5402 (0.0052) | 0.5416 (0.0061) |
-| eps 4 | 0.5279 (0.0050) | 0.5293 (0.0046) | 0.5308 (0.0041) | 0.5323 (0.0048) |
-| eps 2 | 0.5189 (0.0039) | 0.5203 (0.0037) | 0.5201 (0.0034) | 0.5210 (0.0044) |
-| eps 1 | 0.5062 (0.0026) | 0.5063 (0.0025) | 0.5065 (0.0026) | 0.5065 (0.0033) |
+| No DP | 0.7936 (0.0078) | 0.7967 (0.0078) | 0.7986 (0.0077) | 0.8051 (0.0084) |
+| eps 8 | 0.5365 (0.0035) | 0.5394 (0.0038) | 0.5411 (0.0038) | 0.5425 (0.0040) |
+| eps 4 | 0.5280 (0.0045) | 0.5294 (0.0043) | 0.5308 (0.0044) | 0.5321 (0.0044) |
+| eps 2 | 0.5186 (0.0034) | 0.5197 (0.0029) | 0.5195 (0.0028) | 0.5205 (0.0031) |
+| eps 1 | 0.5063 (0.0032) | 0.5064 (0.0030) | 0.5065 (0.0032) | 0.5066 (0.0034) |
 
 Matched references, TPR at 1% FPR:
 
 | Setting | k = 1 | k = 2 | k = 4 | k = 8 |
 |---------|-------|-------|-------|-------|
-| No DP | 0.1461 (0.0089) | 0.1321 (0.0048) | 0.1274 (0.0036) | 0.1466 (0.0029) |
-| eps 8 | 0.0128 (0.0014) | 0.0126 (0.0013) | 0.0142 (0.0012) | 0.0149 (0.0026) |
-| eps 4 | 0.0128 (0.0019) | 0.0136 (0.0016) | 0.0144 (0.0020) | 0.0153 (0.0034) |
-| eps 2 | 0.0113 (0.0018) | 0.0115 (0.0022) | 0.0121 (0.0013) | 0.0131 (0.0016) |
-| eps 1 | 0.0110 (0.0012) | 0.0110 (0.0014) | 0.0121 (0.0008) | 0.0120 (0.0008) |
+| No DP | 0.1440 (0.0100) | 0.1344 (0.0065) | 0.1308 (0.0052) | 0.1512 (0.0059) |
+| eps 8 | 0.0136 (0.0017) | 0.0132 (0.0017) | 0.0143 (0.0013) | 0.0143 (0.0019) |
+| eps 4 | 0.0124 (0.0018) | 0.0133 (0.0018) | 0.0141 (0.0026) | 0.0146 (0.0030) |
+| eps 2 | 0.0116 (0.0018) | 0.0118 (0.0018) | 0.0122 (0.0013) | 0.0125 (0.0023) |
+| eps 1 | 0.0105 (0.0013) | 0.0103 (0.0015) | 0.0110 (0.0015) | 0.0109 (0.0023) |
 
 Non-DP targets, by reference setting (AUC / TPR at 1% FPR):
 
 | Reference setting | k = 1 | k = 4 |
 |-------------------|-------|-------|
-| No DP (matched) | 0.7917 / 0.1461 | 0.7956 / 0.1274 |
-| eps 8 | 0.7131 / 0.0687 | 0.7252 / 0.0766 |
-| eps 4 | 0.7047 / 0.0615 | 0.7199 / 0.0668 |
-| eps 2 | 0.7069 / 0.0528 | 0.7233 / 0.0555 |
-| eps 1 | 0.7240 / 0.0408 | 0.7415 / 0.0478 |
+| No DP (matched) | 0.7936 / 0.1440 | 0.7986 / 0.1308 |
+| eps 8 | 0.7168 / 0.0683 | 0.7290 / 0.0758 |
+| eps 4 | 0.7090 / 0.0623 | 0.7244 / 0.0686 |
+| eps 2 | 0.7117 / 0.0538 | 0.7279 / 0.0571 |
+| eps 1 | 0.7281 / 0.0418 | 0.7454 / 0.0481 |
 
 DP targets by reference setting, AUC at k = 4 (rows: target setting, columns: reference setting):
 
 | Target | No DP refs | eps 8 refs | eps 4 refs | eps 2 refs | eps 1 refs |
 |--------|-----------|-----------|-----------|-----------|-----------|
-| eps 8 | 0.5282 | 0.5402 | 0.5375 | 0.5324 | 0.5261 |
-| eps 4 | 0.5246 | 0.5318 | 0.5308 | 0.5279 | 0.5233 |
-| eps 2 | 0.5175 | 0.5219 | 0.5216 | 0.5201 | 0.5169 |
-| eps 1 | 0.5067 | 0.5070 | 0.5063 | 0.5066 | 0.5065 |
+| eps 8 | 0.5290 | 0.5411 | 0.5390 | 0.5341 | 0.5277 |
+| eps 4 | 0.5239 | 0.5310 | 0.5308 | 0.5285 | 0.5233 |
+| eps 2 | 0.5160 | 0.5200 | 0.5205 | 0.5195 | 0.5162 |
+| eps 1 | 0.5063 | 0.5071 | 0.5070 | 0.5072 | 0.5065 |
 
 Tuning of *a* (mean AUC of the simulated attacks among the references, over the grid a = 0, 0.1, ..., 1): for non-DP references the AUC falls steadily from 0.7891 at a = 0 to 0.6930 at a = 1, so the best value is at the edge of the grid; for DP references the curves are almost flat (epsilon 8: 0.5321 - 0.5366, epsilon 4: 0.5262 - 0.5290, epsilon 2: 0.5154 - 0.5174, epsilon 1: 0.5061 - 0.5084), so the chosen *a* is close to arbitrary there.
 
@@ -455,102 +459,102 @@ Tuning of *a* (mean AUC of the simulated attacks among the references, over the 
 
 | Reference setting | tuned, k = 1 | a = 0, k = 1 | a = 0.3, k = 1 | tuned, k = 4 | a = 0, k = 4 | a = 0.3, k = 4 |
 |-------------------|------|------|------|------|------|------|
-| No DP (matched) | 0.7917 | 0.7917 | 0.7821 | 0.7956 | 0.7956 | 0.7850 |
-| eps 8 | 0.7131 | 0.7598 | 0.7477 | 0.7252 | 0.7680 | 0.7562 |
-| eps 4 | 0.7047 | 0.7536 | 0.7412 | 0.7199 | 0.7639 | 0.7518 |
-| eps 2 | 0.7069 | 0.7472 | 0.7347 | 0.7233 | 0.7610 | 0.7486 |
-| eps 1 | 0.7240 | 0.7410 | 0.7285 | 0.7415 | 0.7584 | 0.7459 |
+| No DP (matched) | 0.7936 | 0.7936 | 0.7841 | 0.7986 | 0.7986 | 0.7882 |
+| eps 8 | 0.7168 | 0.7639 | 0.7517 | 0.7290 | 0.7723 | 0.7603 |
+| eps 4 | 0.7090 | 0.7580 | 0.7456 | 0.7244 | 0.7688 | 0.7565 |
+| eps 2 | 0.7117 | 0.7519 | 0.7393 | 0.7279 | 0.7658 | 0.7533 |
+| eps 1 | 0.7281 | 0.7452 | 0.7326 | 0.7454 | 0.7622 | 0.7498 |
 
 Non-DP targets, TPR at 1% FPR:
 
 | Reference setting | tuned, k = 1 | a = 0, k = 1 | a = 0.3, k = 1 | tuned, k = 4 | a = 0, k = 4 | a = 0.3, k = 4 |
 |-------------------|------|------|------|------|------|------|
-| No DP (matched) | 0.1461 | 0.1461 | 0.1387 | 0.1274 | 0.1274 | 0.1180 |
-| eps 8 | 0.0687 | 0.0896 | 0.0851 | 0.0766 | 0.1055 | 0.0986 |
-| eps 4 | 0.0615 | 0.0759 | 0.0746 | 0.0668 | 0.0926 | 0.0869 |
-| eps 2 | 0.0528 | 0.0564 | 0.0587 | 0.0555 | 0.0682 | 0.0656 |
-| eps 1 | 0.0408 | 0.0386 | 0.0411 | 0.0478 | 0.0491 | 0.0492 |
+| No DP (matched) | 0.1440 | 0.1440 | 0.1378 | 0.1308 | 0.1308 | 0.1210 |
+| eps 8 | 0.0683 | 0.0880 | 0.0849 | 0.0758 | 0.1058 | 0.0992 |
+| eps 4 | 0.0623 | 0.0756 | 0.0746 | 0.0686 | 0.0952 | 0.0897 |
+| eps 2 | 0.0538 | 0.0561 | 0.0583 | 0.0571 | 0.0704 | 0.0674 |
+| eps 1 | 0.0418 | 0.0392 | 0.0419 | 0.0481 | 0.0491 | 0.0493 |
 
 DP targets, AUC at k = 4, matched references against non-DP references (the tuned *a* for non-DP references is 0, so their tuned and a = 0 columns are equal):
 
 | Target | matched, tuned | matched, a = 0 | matched, a = 0.3 | non-DP refs, tuned (= a = 0) | non-DP refs, a = 0.3 |
 |--------|------|------|------|------|------|
-| eps 8 | 0.5402 | 0.5313 | 0.5332 | 0.5282 | 0.5291 |
-| eps 4 | 0.5308 | 0.5256 | 0.5267 | 0.5246 | 0.5253 |
-| eps 2 | 0.5201 | 0.5173 | 0.5181 | 0.5175 | 0.5182 |
-| eps 1 | 0.5065 | 0.5062 | 0.5064 | 0.5067 | 0.5070 |
+| eps 8 | 0.5411 | 0.5329 | 0.5348 | 0.5290 | 0.5298 |
+| eps 4 | 0.5308 | 0.5254 | 0.5266 | 0.5239 | 0.5245 |
+| eps 2 | 0.5195 | 0.5165 | 0.5174 | 0.5160 | 0.5165 |
+| eps 1 | 0.5065 | 0.5061 | 0.5064 | 0.5063 | 0.5065 |
 
 Ties at the 1% FPR threshold: on one non-DP target (split 0, matched references, a = 0) only 1 - 3 non-members share the score at the threshold for k = 1, 2, 4 and 8, and counting them changes TPR by at most 0.0006 (the metric equals the strict-threshold value). Although the scores take few distinct values (about 2,800 - 3,300 among 20,000 records), ties do not matter at this operating point.
 
 What this shows, and what it does not:
 
-- **The positive control is met.** On the non-DP targets with matched references RMIA reaches AUC 0.79 - 0.80 and TPR at 1% FPR 0.127 - 0.147, against 0.73 - 0.77 and 0.0105 - 0.0130 for the loss baseline on the same targets. TPR at 0.1% FPR is 0.025 at k = 1 and 0.065 at k = 8 (loss baseline: 0.0002 - 0.0014). The attack code therefore finds a strong signal where one exists.
-- **Effect of k.** AUC rises slightly with k for matched references (no DP: 0.7917 at k = 1, 0.8019 at k = 8; epsilon 8: 0.5357 to 0.5416; epsilon 4: 0.5279 to 0.5323) and changes very little at epsilon 2 and 1 (the paired bootstrap below finds a rise of about 0.002 at epsilon 2 and none at epsilon 1). For the non-DP targets TPR at 1% FPR is not monotone in k (0.146, 0.132, 0.127, 0.147). The dip is larger than the spread across runs and is not explained. Ties are not the cause (see the check above), and neither is trimming (see the trimming check at the end of this section). On that one target, with the nested subsets (0), (0, 1), (0, 1, 2, 3) and all 8 references, TPR at 1% FPR was 0.1312, 0.1338, 0.1327 and 0.1477 for k = 1, 2, 4, 8, which shows no dip; these are not the random subsets of the grid, so this check does not reproduce the grid means.
-- **DP targets, matched references.** AUC is above 0.5 at every epsilon (0.5357 - 0.5416 at epsilon 8, 0.5279 - 0.5323 at epsilon 4, 0.5189 - 0.5210 at epsilon 2, 0.5062 - 0.5065 at epsilon 1). TPR at 1% FPR (0.0110 - 0.0153) and at 0.1% FPR (0.0009 - 0.0018) are only slightly above the random-scorer values. The paired bootstrap below shows that the TPR at 1% FPR is nevertheless above 0.01 at epsilon 2, 4 and 8.
-- **Compared with the loss baseline** (matched references, k = 1, against the mean of the 3 per-target loss AUCs, about 0.747 for no DP and about 0.524, 0.522, 0.516 and 0.506 for epsilon 8, 4, 2 and 1): RMIA is higher by about 0.044 for no DP, 0.012 at epsilon 8, 0.006 at epsilon 4, 0.003 at epsilon 2 and 0.000 at epsilon 1. In the paired bootstrap the AUC difference is above zero for no DP and for epsilon 8, 4 and 2, but not for epsilon 1.
-- **Reference mismatch, non-DP targets.** With the tuned *a*, any DP reference setting lowers the AUC (k = 1: from 0.7917 to 0.7047 - 0.7240) and TPR at 1% FPR (from 0.146 to 0.041 - 0.069). Under the tuned *a* the AUC was not monotone in the reference epsilon (epsilon 1 references 0.7240, above epsilon 4 and 2 at 0.7047 and 0.7069), but with a fixed *a* it is: for a = 0 it falls steadily with the reference epsilon (k = 1: 0.7598, 0.7536, 0.7472, 0.7410 for epsilon 8, 4, 2, 1), and likewise for a = 0.3 and at k = 4. So the non-monotone pattern came from the per-setting *a*. The mismatch penalty is also smaller with a fixed *a* (k = 1, a = 0: AUC 0.7410 - 0.7598 against 0.7917 for matched references). TPR at 1% FPR still falls with mismatch and with the reference epsilon (a = 0, k = 1: 0.0896, 0.0759, 0.0564, 0.0386 for epsilon 8, 4, 2, 1). The *a* tuned on DP references (0.9, 0.9, 0.8, 0.4) transfers poorly to non-DP targets: a = 0 gives a higher AUC than the tuned value for every DP reference setting at both k. Tuning on the attacker's own references is part of the attack as run here, so the tuned results show what such an attacker obtains, and the fixed-*a* results show the effect of the references alone.
-- **Reference mismatch, DP targets.** The differences between reference settings are small. At epsilon 8 the matched references are best at k = 4 (0.5402, against 0.5261 - 0.5375 for the others). At epsilon 4 and 2 the epsilon 8 references (0.5318 and 0.5219) are as good as the matched ones (0.5308 and 0.5201), within the spread across runs (standard deviations 0.002 - 0.006 in these rows), while the non-DP and epsilon 1 references are lower by about 0.003 - 0.008. At epsilon 1 all five reference settings give 0.5063 - 0.5070. These differences depend on *a*: with a fixed *a* the advantage of matched over non-DP references at k = 4 is at most 0.004 (epsilon 8: 0.003 for a = 0 and 0.004 for a = 0.3; epsilon 4: 0.001 for both; epsilon 2 and 1: none, the differences are zero or slightly negative), against 0.012, 0.006, 0.003 and none with the tuned *a*. A large part of the matched-reference advantage in the tuned grid therefore comes from the larger tuned *a*. Part remains with a fixed *a*: at a = 0.3 and k = 4 the matched references still beat the epsilon 1 references on the epsilon 8 and 4 targets (by 0.007 and 0.004), with intervals above zero.
+- **The positive control is met.** On the non-DP targets with matched references RMIA reaches AUC 0.79 - 0.81 and TPR at 1% FPR 0.131 - 0.151, against 0.73 - 0.77 and 0.0096 - 0.0130 for the loss baseline on the same targets. TPR at 0.1% FPR is 0.025 at k = 1 and 0.068 at k = 8 (loss baseline: 0.0001 - 0.0015). The attack code therefore finds a strong signal where one exists.
+- **Effect of k.** AUC rises slightly with k for matched references (no DP: 0.7936 at k = 1, 0.8051 at k = 8; epsilon 8: 0.5365 to 0.5425; epsilon 4: 0.5280 to 0.5321) and changes very little at epsilon 2 and 1 (the paired bootstrap below finds a rise of about 0.002 at epsilon 2 and none at epsilon 1). For the non-DP targets TPR at 1% FPR is not monotone in k (0.144, 0.134, 0.131, 0.151). The mean over subsets is lower at k = 4 than at k = 1 on each of the 6 splits, by 0.002 to 0.023, and the dip is smaller on splits 3 - 5 than on splits 0 - 2. It is not explained. Ties are not the cause (see the check above), and neither was trimming on splits 0 - 2 (see the trimming check at the end of this section). On split 0, with the nested subsets (0), (0, 1), (0, 1, 2, 3) and all 8 references, TPR at 1% FPR was 0.1312, 0.1338, 0.1327 and 0.1477 for k = 1, 2, 4, 8, which shows no dip; these are not the random subsets of the grid, so this check does not reproduce the grid means.
+- **DP targets, matched references.** AUC is above 0.5 at every epsilon (0.5365 - 0.5425 at epsilon 8, 0.5280 - 0.5321 at epsilon 4, 0.5186 - 0.5205 at epsilon 2, 0.5063 - 0.5066 at epsilon 1). TPR at 1% FPR (0.0103 - 0.0146) and at 0.1% FPR (0.0008 - 0.0017) are only slightly above the random-scorer values. The paired bootstrap below shows that the TPR at 1% FPR is nevertheless above 0.01 at epsilon 2, 4 and 8.
+- **Compared with the loss baseline** (matched references, k = 1, against the mean of the 6 per-target loss AUCs, about 0.747 for no DP and about 0.525, 0.521, 0.515 and 0.506 for epsilon 8, 4, 2 and 1): RMIA is higher by about 0.047 for no DP, 0.012 at epsilon 8, 0.007 at epsilon 4, 0.004 at epsilon 2 and 0.001 at epsilon 1. In the paired bootstrap the AUC difference is above zero for all five settings, but at epsilon 1 only just, so it is treated as inconclusive there.
+- **Reference mismatch, non-DP targets.** With the tuned *a*, any DP reference setting lowers the AUC (k = 1: from 0.7936 to 0.7090 - 0.7281) and TPR at 1% FPR (from 0.144 to 0.042 - 0.068). Under the tuned *a* the AUC is not monotone in the reference epsilon (epsilon 1 references 0.7281, above epsilon 4 and 2 at 0.7090 and 0.7117), but with a fixed *a* it is at k = 1 and 4: for a = 0 it falls with the reference epsilon (k = 1: 0.7639, 0.7580, 0.7519, 0.7452 for epsilon 8, 4, 2, 1), and likewise for a = 0.3. So the non-monotone pattern comes from the per-setting *a*. The mismatch penalty is also smaller with a fixed *a* (k = 1, a = 0: AUC 0.7452 - 0.7639 against 0.7936 for matched references). TPR at 1% FPR still falls with mismatch and with the reference epsilon (a = 0, k = 1: 0.0880, 0.0756, 0.0561, 0.0392 for epsilon 8, 4, 2, 1). The *a* tuned on DP references (0.9, 0.9, 0.8, 0.4) transfers poorly to non-DP targets: a = 0 gives a higher AUC than the tuned value for every DP reference setting at k = 1 and 4. Tuning on the attacker's own references is part of the attack as run here, so the tuned results show what such an attacker obtains, and the fixed-*a* results show the effect of the references alone.
+- **Reference mismatch, DP targets.** The differences between reference settings are small. At epsilon 8 the matched references are best at k = 4 (0.5411, against 0.5277 - 0.5390 for the others). At epsilon 4 and 2 the epsilon 8 references (0.5310 and 0.5200) are as good as the matched ones (0.5308 and 0.5195), within the spread across runs (standard deviations 0.002 - 0.006 in these rows), while the non-DP and epsilon 1 references are lower by about 0.003 - 0.008. At epsilon 1 all five reference settings give 0.5063 - 0.5072. These differences depend on *a*: with a fixed *a* the advantage of matched over non-DP references at k = 4 is at most 0.005 (epsilon 8: 0.004 for a = 0 and 0.005 for a = 0.3; epsilon 4: 0.002 for both; epsilon 2 and 1: 0.001 or less), against 0.012, 0.007, 0.004 and none with the tuned *a*. A large part of the matched-reference advantage in the tuned grid therefore comes from the larger tuned *a*. Part remains with a fixed *a*: at a = 0.3 and k = 4 the matched references still beat the epsilon 1 references on the epsilon 8 and 4 targets (by 0.007 and 0.004), with intervals above zero.
 - RMIA's TPR at low FPR is only slightly above chance on the DP targets. LiRA is reported separately below, and a weak attack result is not evidence of privacy (section 9).
 
-**Offline LiRA results.** Same layout as for RMIA: each cell is the mean over runs of 3 targets x up to 5 random reference subsets of size k (k = 8: one subset, 3 runs), the number in brackets is the standard deviation over those runs, and it is not a confidence interval. LiRA and RMIA used the same reference subsets. Unless stated, the test is the one-sided one (the default); the official code's two-sided score is called "two-sided" below. LiRA has no parameter to tune. The full grids are in `lira_summary.csv` and `lira_two_sided_summary.csv` (and the 1,200 runs of each in the `_runs.csv` files).
+**Offline LiRA results.** Same layout as for RMIA: each cell is the mean over runs of 6 targets x up to 5 random reference subsets of size k (k = 8: one subset, 6 runs), the number in brackets is the standard deviation over those runs, and it is not a confidence interval. LiRA and RMIA used the same reference subsets. Unless stated, the test is the one-sided one (the default); the official code's two-sided score is called "two-sided" below. LiRA has no parameter to tune. The full grids are in `lira_summary.csv` (2,400 runs in `lira_runs.csv`) and `lira_two_sided_summary.csv` (splits 0 - 2 only, 1,200 runs).
 
 Matched references (reference setting = target setting), one-sided, AUC:
 
 | Setting | k = 1 | k = 2 | k = 4 | k = 8 |
 |---------|-------|-------|-------|-------|
-| No DP | 0.7437 (0.0091) | 0.7713 (0.0088) | 0.7840 (0.0089) | 0.7945 (0.0094) |
-| eps 8 | 0.5383 (0.0055) | 0.5438 (0.0056) | 0.5472 (0.0062) | 0.5496 (0.0077) |
-| eps 4 | 0.5292 (0.0056) | 0.5339 (0.0060) | 0.5366 (0.0059) | 0.5387 (0.0077) |
-| eps 2 | 0.5168 (0.0037) | 0.5210 (0.0040) | 0.5209 (0.0041) | 0.5233 (0.0039) |
-| eps 1 | 0.5055 (0.0033) | 0.5068 (0.0020) | 0.5075 (0.0023) | 0.5079 (0.0031) |
+| No DP | 0.7423 (0.0136) | 0.7698 (0.0134) | 0.7825 (0.0141) | 0.7933 (0.0149) |
+| eps 8 | 0.5389 (0.0042) | 0.5447 (0.0042) | 0.5480 (0.0047) | 0.5510 (0.0052) |
+| eps 4 | 0.5285 (0.0050) | 0.5330 (0.0051) | 0.5350 (0.0052) | 0.5374 (0.0059) |
+| eps 2 | 0.5175 (0.0041) | 0.5211 (0.0035) | 0.5215 (0.0040) | 0.5238 (0.0036) |
+| eps 1 | 0.5061 (0.0040) | 0.5073 (0.0032) | 0.5078 (0.0038) | 0.5082 (0.0040) |
 
 Matched references, one-sided, TPR at 1% FPR:
 
 | Setting | k = 1 | k = 2 | k = 4 | k = 8 |
 |---------|-------|-------|-------|-------|
-| No DP | 0.0933 (0.0070) | 0.1222 (0.0081) | 0.1355 (0.0077) | 0.1555 (0.0102) |
-| eps 8 | 0.0141 (0.0015) | 0.0140 (0.0014) | 0.0150 (0.0010) | 0.0148 (0.0006) |
-| eps 4 | 0.0132 (0.0014) | 0.0145 (0.0009) | 0.0157 (0.0014) | 0.0152 (0.0009) |
-| eps 2 | 0.0119 (0.0020) | 0.0116 (0.0022) | 0.0121 (0.0022) | 0.0121 (0.0022) |
-| eps 1 | 0.0108 (0.0024) | 0.0106 (0.0026) | 0.0113 (0.0030) | 0.0106 (0.0027) |
+| No DP | 0.0911 (0.0103) | 0.1172 (0.0144) | 0.1343 (0.0156) | 0.1508 (0.0171) |
+| eps 8 | 0.0143 (0.0019) | 0.0144 (0.0016) | 0.0148 (0.0011) | 0.0152 (0.0009) |
+| eps 4 | 0.0131 (0.0013) | 0.0139 (0.0013) | 0.0147 (0.0018) | 0.0144 (0.0013) |
+| eps 2 | 0.0118 (0.0019) | 0.0119 (0.0017) | 0.0120 (0.0019) | 0.0120 (0.0018) |
+| eps 1 | 0.0107 (0.0020) | 0.0104 (0.0019) | 0.0110 (0.0022) | 0.0108 (0.0018) |
 
 Non-DP targets, matched references, RMIA (tuned *a*, which is 0 for non-DP references) against LiRA (one-sided):
 
 | k | AUC RMIA | AUC LiRA | TPR 1% RMIA | TPR 1% LiRA | TPR 0.1% RMIA | TPR 0.1% LiRA |
 |---|----------|----------|-------------|-------------|---------------|---------------|
-| 1 | 0.7917 | 0.7437 | 0.1461 | 0.0933 | 0.0251 | 0.0250 |
-| 2 | 0.7945 | 0.7713 | 0.1321 | 0.1222 | 0.0498 | 0.0334 |
-| 4 | 0.7956 | 0.7840 | 0.1274 | 0.1355 | 0.0552 | 0.0407 |
-| 8 | 0.8019 | 0.7945 | 0.1466 | 0.1555 | 0.0648 | 0.0504 |
+| 1 | 0.7936 | 0.7423 | 0.1440 | 0.0911 | 0.0247 | 0.0231 |
+| 2 | 0.7967 | 0.7698 | 0.1344 | 0.1172 | 0.0502 | 0.0317 |
+| 4 | 0.7986 | 0.7825 | 0.1308 | 0.1343 | 0.0592 | 0.0385 |
+| 8 | 0.8051 | 0.7933 | 0.1512 | 0.1508 | 0.0680 | 0.0472 |
 
 Non-DP targets, by reference setting, one-sided (AUC / TPR at 1% FPR):
 
 | Reference setting | k = 1 | k = 4 |
 |-------------------|-------|-------|
-| No DP (matched) | 0.7437 / 0.0933 | 0.7840 / 0.1355 |
-| eps 8 | 0.7844 / 0.0195 | 0.7951 / 0.0196 |
-| eps 4 | 0.7776 / 0.0172 | 0.7891 / 0.0161 |
-| eps 2 | 0.7681 / 0.0130 | 0.7762 / 0.0126 |
-| eps 1 | 0.7564 / 0.0112 | 0.7600 / 0.0113 |
+| No DP (matched) | 0.7423 / 0.0911 | 0.7825 / 0.1343 |
+| eps 8 | 0.7840 / 0.0187 | 0.7947 / 0.0187 |
+| eps 4 | 0.7774 / 0.0166 | 0.7886 / 0.0160 |
+| eps 2 | 0.7680 / 0.0130 | 0.7756 / 0.0127 |
+| eps 1 | 0.7556 / 0.0114 | 0.7592 / 0.0114 |
 
 DP targets by reference setting, one-sided, AUC at k = 4 (rows: target setting, columns: reference setting):
 
 | Target | No DP refs | eps 8 refs | eps 4 refs | eps 2 refs | eps 1 refs |
 |--------|-----------|-----------|-----------|-----------|-----------|
-| eps 8 | 0.5215 | 0.5472 | 0.5450 | 0.5362 | 0.5285 |
-| eps 4 | 0.5177 | 0.5362 | 0.5366 | 0.5325 | 0.5259 |
-| eps 2 | 0.5114 | 0.5186 | 0.5193 | 0.5209 | 0.5202 |
-| eps 1 | 0.5057 | 0.5044 | 0.5036 | 0.5032 | 0.5075 |
+| eps 8 | 0.5195 | 0.5480 | 0.5462 | 0.5384 | 0.5295 |
+| eps 4 | 0.5153 | 0.5341 | 0.5350 | 0.5326 | 0.5252 |
+| eps 2 | 0.5091 | 0.5168 | 0.5183 | 0.5215 | 0.5188 |
+| eps 1 | 0.5042 | 0.5049 | 0.5050 | 0.5061 | 0.5078 |
 
 What this shows, and what it does not:
 
-- **The positive control is met.** On the non-DP targets with matched references the one-sided test reaches AUC 0.7437 (k = 1) to 0.7945 (k = 8), TPR at 1% FPR 0.0933 to 0.1555 and TPR at 0.1% FPR 0.0250 to 0.0504, against 0.0105 - 0.0130 and 0.0002 - 0.0014 for the loss baseline. All three rise steadily with k, unlike RMIA's TPR at 1% FPR.
-- **LiRA against RMIA, non-DP targets, matched references (RMIA with tuned *a*, which is 0 here).** RMIA has the higher AUC at every k (by 0.048, 0.023, 0.012 and 0.007 at k = 1, 2, 4, 8), and all four intervals are above zero. At 1% FPR, RMIA is higher at k = 1 and 2 and LiRA is higher at k = 4; at k = 8 the difference cannot be told apart from zero. With a = 0.3 the AUC advantage of RMIA holds only at k = 1 and 2, and LiRA has the higher TPR at k = 4 and 8.
-- **The official code's two-sided score is much weaker.** On the non-DP targets with matched references its AUC is 0.6133 - 0.6657 and its TPR at 1% FPR 0.0596 - 0.0881 (k = 1 to 8), below the one-sided test and, for the AUC, below the loss baseline (0.73 - 0.77). On DP targets with matched references it is at chance (AUC 0.4992 - 0.5036) and with non-DP references it is below 0.5 (0.4833 - 0.4962 across epsilon 8 to 1), which is consistent with a score that treats a lower-than-expected confidence as evidence of membership. The RMIA paper also notes that offline LiRA run with the authors' code is much weaker than reported in the LiRA paper.
-- **Non-DP targets with DP references (one-sided).** At k = 1 every DP reference setting gives a higher AUC than the matched references (0.7564 - 0.7844 against 0.7437), and the AUC falls steadily with the reference epsilon (0.7844, 0.7776, 0.7681, 0.7564 for epsilon 8, 4, 2, 1). The advantage shrinks as k grows: at k = 4 only the epsilon 8 and 4 references stay above the matched ones (0.7951 and 0.7891 against 0.7840). TPR at 1% FPR collapses at every k (k = 1: 0.0195, 0.0172, 0.0130, 0.0112 against 0.0933 matched), to about the 0.011 of the loss baseline. For the primary metric, TPR at 1% FPR, DP references therefore hurt LiRA badly, while the AUC says the opposite at small k. The cause of this disagreement has not been investigated.
-- **DP targets, matched references (one-sided).** AUC is above 0.5 at every epsilon and rises with k (epsilon 8: 0.5383 to 0.5496; epsilon 4: 0.5292 to 0.5387; epsilon 2: 0.5168 to 0.5233; epsilon 1: 0.5055 to 0.5079). TPR at 1% FPR (0.0106 - 0.0157) and at 0.1% FPR (0.0012 - 0.0020) are only slightly above the random-scorer values (see the paired bootstrap below).
-- **DP targets, reference mismatch (one-sided).** At k = 4 the matched references are the best, or tied for best, for every DP target setting (table above), and the AUC falls as the references get farther from the target (epsilon 8 targets: 0.5472, 0.5450, 0.5362, 0.5285, 0.5215 for epsilon 8, 4, 2, 1 and non-DP references). With non-DP references LiRA's mean AUC (epsilon 8: 0.5181 - 0.5226; epsilon 4: 0.5152 - 0.5185; epsilon 2: 0.5100 - 0.5118) cannot be told apart from that of the loss baseline (about 0.524, 0.522 and 0.516). It is below RMIA with the same references (0.5273 - 0.5284, 0.5239 - 0.5247, 0.5174 - 0.5176) at k = 1, but not at k = 8.
-- **LiRA against RMIA, DP targets, matched references (RMIA with tuned *a*).** At epsilon 8 LiRA has the higher AUC (by 0.003 at k = 1, only just above zero, and 0.008 at k = 8). At epsilon 4 it is higher from k = 2 (0.006 at k = 8). At epsilon 2 and 1 the two cannot be told apart. At k = 1 and 8, TPR at 1% FPR differs by about 0.001 at most.
+- **The positive control is met.** On the non-DP targets with matched references the one-sided test reaches AUC 0.7423 (k = 1) to 0.7933 (k = 8), TPR at 1% FPR 0.0911 to 0.1508 and TPR at 0.1% FPR 0.0231 to 0.0472, against 0.0096 - 0.0130 and 0.0001 - 0.0015 for the loss baseline. All three rise steadily with k, unlike RMIA's TPR at 1% FPR.
+- **LiRA against RMIA, non-DP targets, matched references (RMIA with tuned *a*, which is 0 here).** RMIA has the higher AUC at every k (by 0.051, 0.027, 0.016 and 0.012 at k = 1, 2, 4, 8), and all four intervals are above zero. At 1% FPR, RMIA is higher at k = 1 and 2; at k = 4 and 8 the two cannot be told apart. With a = 0.3 the AUC advantage of RMIA holds at k = 1, 2 and 4 but not at k = 8, and LiRA has the higher TPR at k = 4 and 8.
+- **The official code's two-sided score is much weaker (splits 0 - 2 only).** On the non-DP targets with matched references its AUC is 0.6133 - 0.6657 and its TPR at 1% FPR 0.0596 - 0.0881 (k = 1 to 8), below the one-sided test and, for the AUC, below the loss baseline. On DP targets with matched references it is at chance (AUC 0.4992 - 0.5036) and with non-DP references it is below 0.5 (0.4833 - 0.4962 across epsilon 8 to 1), which is consistent with a score that treats a lower-than-expected confidence as evidence of membership. The RMIA paper also notes that offline LiRA run with the authors' code is much weaker than reported in the LiRA paper.
+- **Non-DP targets with DP references (one-sided).** At k = 1 every DP reference setting gives a higher AUC than the matched references (0.7556 - 0.7840 against 0.7423), and the AUC falls with the reference epsilon (0.7840, 0.7774, 0.7680, 0.7556 for epsilon 8, 4, 2, 1). The advantage shrinks as k grows: at k = 4 only the epsilon 8 and 4 references stay above the matched ones (0.7947 and 0.7886 against 0.7825), and at k = 8 neither is clearly above (epsilon 8: cannot be told apart; epsilon 4: below). TPR at 1% FPR collapses at every k (k = 1: 0.0187, 0.0166, 0.0130, 0.0114 against 0.0911 matched), towards the 0.011 of the loss baseline. For the primary metric, TPR at 1% FPR, DP references therefore hurt LiRA badly, while the AUC says the opposite at small k. The cause of this disagreement has not been investigated.
+- **DP targets, matched references (one-sided).** AUC is above 0.5 at every epsilon and rises with k (epsilon 8: 0.5389 to 0.5510; epsilon 4: 0.5285 to 0.5374; epsilon 2: 0.5175 to 0.5238; epsilon 1: 0.5061 to 0.5082). TPR at 1% FPR (0.0104 - 0.0152) and at 0.1% FPR (0.0010 - 0.0018) are only slightly above the random-scorer values (see the paired bootstrap below).
+- **DP targets, reference mismatch (one-sided).** At k = 4 the matched references have the highest mean AUC for every DP target setting (table above), and the AUC falls as the references get farther from the target (epsilon 8 targets: 0.5480, 0.5462, 0.5384, 0.5295, 0.5195 for epsilon 8, 4, 2, 1 and non-DP references). At epsilon 4 the lead over epsilon 8 references cannot be told apart from zero, and at epsilon 1 no lead can. With non-DP references LiRA's mean AUC (epsilon 8: 0.5167 - 0.5205; epsilon 4: 0.5134 - 0.5160; epsilon 2: 0.5082 - 0.5094) is slightly below the loss baseline (about 0.525, 0.521 and 0.515), by 0.004 - 0.008; several of these intervals only just exclude zero. It is also below RMIA with the same references at epsilon 8, 4 and 2 at every k (by about 0.007 - 0.011).
+- **LiRA against RMIA, DP targets, matched references (RMIA with tuned *a*).** At epsilon 8 LiRA has the higher AUC (by 0.002 at k = 1, only just above zero, and 0.008 at k = 8). At epsilon 4 it is higher from k = 2 (0.005 at k = 8). At epsilon 2 it is higher only at k = 8 (0.003), and at epsilon 1 the two cannot be told apart. TPR at 1% FPR differs by about 0.001 at most.
 - A weak result at low FPR is not evidence of privacy (section 9).
 
 **Paired bootstrap results.** 1,000 resamples of the 20,000 audited records, shared by every attack, setting and target split (section 6.8). The full tables are in `results/compare/`. "Above zero" means the whole 95% interval is above zero. The runner reproduced the committed per-run metrics before writing. An interval that only just clears zero should be treated as inconclusive, and with thousands of intervals some exclude zero by chance.
@@ -559,10 +563,10 @@ What this shows, and what it does not:
 
 | Target | TPR at 1% FPR (all attacks, all k) | Intervals entirely above 0.01 |
 |---|---|---|
-| eps 8 | 0.0126 - 0.0150 | 12 of 12 |
-| eps 4 | 0.0128 - 0.0157 | 12 of 12 |
-| eps 2 | 0.0113 - 0.0133 | 12 of 12 (several only just) |
-| eps 1 | 0.0106 - 0.0121 | 3 of 12 |
+| eps 8 | 0.0132 - 0.0153 | 12 of 12 |
+| eps 4 | 0.0124 - 0.0147 | 12 of 12 |
+| eps 2 | 0.0116 - 0.0132 | 12 of 12 |
+| eps 1 | 0.0102 - 0.0110 | 3 of 12 |
 
 The 12 cells are LiRA, RMIA (a = 0.3) and RMIA (tuned) at k = 1, 2, 4, 8. The signal at epsilon 2 - 8 is real but small. Matched LiRA also beats the loss baseline in TPR at 1% FPR at epsilon 8 and 4 (by about 0.002 - 0.004), but not at epsilon 2 or 1.
 
@@ -570,30 +574,37 @@ The 12 cells are LiRA, RMIA (a = 0.3) and RMIA (tuned) at k = 1, 2, 4, 8. The si
 
 | Attack | Non-DP targets, TPR at 1% FPR | Non-DP targets, AUC | DP targets |
 |---|---|---|---|
-| LiRA | +0.062 to +0.064 (all 4 above zero) | +0.038 to +0.046 (all 4 above zero) | TPR: no detectable change (16 of 16). AUC: up in 11 of 16, down in none |
-| RMIA, a = 0.3 | -0.024 to -0.015 (all 4 below zero) | -0.014 to +0.001 (2 below zero, 2 include it) | TPR: no detectable change (16 of 16). AUC: changes of about 0.001 |
+| LiRA | +0.060 to +0.061 (all 4 above zero) | +0.038 to +0.046 (all 4 above zero) | TPR: no detectable change (16 of 16). AUC: up in 13 of 16, down in none |
+| RMIA, a = 0.3 | -0.018 to -0.010 (all 4 below zero) | -0.014 to +0.002 (1 above zero, 2 below, 1 includes it) | TPR: no detectable change (16 of 16). AUC: changes of 0.002 or less |
 
-- For LiRA the answer is no. For RMIA it is partly, on the non-DP targets: the TPR penalty shrinks but stays between 0.034 and 0.082 at k = 8.
+- For LiRA the answer is no. For RMIA it is partly, on the non-DP targets: with a = 0.3 the TPR penalty shrinks but stays between 0.037 and 0.086 at k = 8. With the tuned *a* no change in the penalty can be detected.
 - On the non-DP targets LiRA's AUC penalty at k = 1 is negative (mismatched references do better), so its positive change means that this early advantage disappears or reverses.
 - More references often help a mismatched attacker too. The statement above is about the gap between matched and mismatched references.
-- a = 0.3 was chosen as the main RMIA comparison after the point estimates had been seen. With the tuned *a* the TPR penalty on the non-DP targets also shrinks in 3 of 4 cases.
+- a = 0.3 was chosen as the main RMIA comparison after the point estimates had been seen, so the RMIA result above depends on that choice. With the tuned *a* the TPR penalty on the non-DP targets changes by -0.0035 to +0.0010 from k = 1 to k = 8, and all four intervals include zero.
 
-**Trimming check.** RMIA's 20% trimmed mean removes a reference only at k = 8, so it could have explained why TPR at 1% FPR recovers there. It does not. Non-DP targets, matched references, a = 0.3:
+**Trimming check.** This check was run on splits 0 - 2 only. RMIA's 20% trimmed mean removes a reference only at k = 8, so it could have explained why TPR at 1% FPR recovers there. It does not. Non-DP targets of splits 0 - 2, matched references, a = 0.3:
 
 | | k = 1 | k = 2 | k = 4 | k = 8 |
 |---|---|---|---|---|
 | Trimmed mean (0.2) | 0.1387 | 0.1250 | 0.1180 | 0.1345 |
 | Plain mean | 0.1387 | 0.1250 | 0.1180 | 0.1334 |
 
-At k = 8 on the non-DP targets, the choice of mean moves the mismatch penalty by at most 0.006 in AUC and 0.003 in TPR at 1% FPR, and the TPR penalty still shrinks from k = 1 without trimming. These are point estimates from `rmia_a0.3_runs.csv` and `rmia_a0.3_trim0_runs.csv`.
+At k = 8 on the non-DP targets, the choice of mean moves the mismatch penalty by at most 0.006 in AUC and 0.003 in TPR at 1% FPR, and the TPR penalty still shrinks from k = 1 without trimming. These are point estimates from splits 0 - 2 of `rmia_a0.3_runs.csv` and from `rmia_a0.3_trim0_runs.csv`.
+
+**From 3 to 6 target splits.** The runs of splits 0 - 2 were reproduced exactly (largest difference 0) before the new tables replaced the 3-split ones. On the new splits 3 - 5 the main patterns appear again: both reference attacks clearly work on the non-DP targets, DP references sharply lower TPR at 1% FPR there, AUC on the DP targets stays close to 0.5 and falls as epsilon gets smaller, and extra references widen LiRA's TPR penalty. Some finer statements did change with 6 splits:
+
+- With the tuned *a*, RMIA's TPR penalty on the non-DP targets no longer shows a change with k (it shrank on splits 0 - 2 and grew on splits 3 - 5).
+- With the tuned *a*, LiRA no longer has a higher TPR at 1% FPR than RMIA at k = 4 on the non-DP targets.
+- On the DP targets with non-DP references, LiRA is now slightly below the loss baseline at epsilon 8, 4 and 2, and below RMIA at every k at those settings.
 
 ## 8. What is left to do
 
-1. **Two unexplained observations** (section 7): (a) RMIA's TPR at 1% FPR on the non-DP targets falls from k = 1 to k = 4 and recovers at k = 8. Ties (checked on one target) and trimming are ruled out; running k = 3, 5, 6 and 7 would show the shape of the curve. (b) For LiRA on the non-DP targets, DP references give a higher AUC but a much lower TPR at 1% FPR than matched references at k = 1.
+1. **Two unexplained observations** (section 7): (a) RMIA's TPR at 1% FPR on the non-DP targets falls from k = 1 to k = 4 and recovers at k = 8. Ties (checked on one target) and trimming (checked on splits 0 - 2) are ruled out; running k = 3, 5, 6 and 7 would show the shape of the curve. (b) For LiRA on the non-DP targets, DP references give a higher AUC but a much lower TPR at 1% FPR than matched references at k = 1.
 2. **Figures:** log-scale ROC curves, and the mismatch penalty against k with its intervals.
 3. **Write-up:** findings, limitations, related work.
+4. **Side checks on all 6 splits:** rerun the two-sided LiRA score and the no-trimming RMIA check, which still cover splits 0 - 2 only (commands in 6.6 and 6.7).
 
-Under consideration: LiRA with per-record variance, more targets per epsilon (the split and subset generation can be extended without invalidating existing files), and extra epsilon levels such as 16 and 32. New epsilon levels would change the original grid and need instructor approval.
+Under consideration: LiRA with per-record variance, and extra epsilon levels such as 16 and 32. New epsilon levels would change the original grid and need instructor approval.
 
 Optional stretch: KL-LiRA, then IMIA and BaVarIA if resources permit.
 
@@ -602,11 +613,11 @@ Optional stretch: KL-LiRA, then IMIA and BaVarIA if resources permit.
 - **Low attack performance does not prove privacy.** A near-chance attack result says the attacks tested here did not succeed, not that the model is safe.
 - At strong privacy (small epsilon) the attacks may be close to chance for every setting. This will be reported as a finding, with the non-DP targets as a positive control, rather than as a failure.
 - TPR at 0.1% FPR depends on very few false positives and is noisy; AUC and TPR at 1% FPR are the primary metrics.
-- The paired bootstrap intervals cover only which records were audited, for the models that were trained. They do not cover training randomness or the choice of targets, and there are only 3 targets per setting. The intervals in `loss_baseline.csv` likewise resample the records of one target.
+- The paired bootstrap intervals cover only which records were audited, for the models that were trained. They do not cover training randomness or the choice of targets, and there are only 6 targets per setting, drawn as overlapping random halves of the same pool. The intervals in `loss_baseline.csv` likewise resample the records of one target.
 - Many comparisons are reported without a correction for multiple testing.
 - RMIA's parameter *a* is tuned per reference setting, and the choice matters: for DP references the tuning curve is almost flat so the chosen value is close to arbitrary, and the values tuned on DP references transfer poorly to non-DP targets. Comparisons between reference settings are therefore reported with the tuned *a* and with a fixed *a* (section 7); the fixed-*a* tables show k = 1 and 4 only.
 - LiRA results depend on which test is meant: the one-sided test is the design chosen here, and the two-sided score of the official code behaves very differently (section 7). With one global variance the ranking does not depend on the variance; per-record variance (`--variance per_record`) was not run. One query per image is used for both RMIA and LiRA.
-- The standard deviations in the RMIA tables are the spread across runs (3 targets x subset draws, only 3 runs at k = 8), not confidence intervals, and all runs share the same 3 targets per setting.
+- The standard deviations in the RMIA tables are the spread across runs (6 targets x subset draws, only 6 runs at k = 8), not confidence intervals, and all runs share the same 6 targets per setting.
 - RMIA scores are multiples of 1/10,000 (the size of Z), so ties can affect TPR at low FPR. Our RMIA uses one query per image, plain softmax and the official trimmed mean, so its numbers are not comparable with the tables of the RMIA paper.
 - Models are small CNNs trained from scratch on 10,000 images with one fixed configuration for all epsilons, so low-epsilon accuracy is poor by design. Results apply to this setting and should not be extrapolated to other models, datasets or hyperparameters.
 - The training hyperparameters were selected from single runs of one reference model.
