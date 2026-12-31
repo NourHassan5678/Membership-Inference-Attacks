@@ -179,6 +179,7 @@ notebooks/
   lira.ipynb               runs offline LiRA over the full grid
   compare.ipynb            runs the paired bootstrap
   attacks_6splits.ipynb    runs every attack and the bootstrap on 6 target splits
+  diag_lira_tail.ipynb     diagnostic for LiRA with DP references on the non-DP targets
 outputs/                saved logit files (kept on shared Drive, not committed)
 results/                tables written by the runners: loss_baseline.csv, rmia_runs.csv, rmia_summary.csv, rmia_tuned_a.csv, the fixed-a reruns rmia_a0_*.csv and rmia_a0.3_*.csv, and lira_runs.csv, lira_summary.csv, lira_two_sided_runs.csv, lira_two_sided_summary.csv, the no-trimming check rmia_a0.3_trim0_*.csv, and compare/ with compare_differences.csv and compare_cells.csv
 ```
@@ -213,7 +214,7 @@ To use them, download the two folders into `outputs/` in the repository root (th
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/train_dp_targets.ipynb)
 
-Eight notebooks are in `notebooks/`. Each one does the same job as the command-line step listed next to it, so you can use either.
+Nine notebooks are in `notebooks/`. Each one does the same job as the command-line step listed next to it, so you can use either.
 
 | Notebook | What it does | Command-line equivalent | Hardware | Open |
 |----------|--------------|-------------------------|----------|------|
@@ -225,6 +226,7 @@ Eight notebooks are in `notebooks/`. Each one does the same job as the command-l
 | `lira.ipynb` | runs offline LiRA | 6.7 | saved targets and references | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/lira.ipynb) |
 | `compare.ipynb` | runs the paired bootstrap | 6.8 | saved targets and references, CPU | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/compare.ipynb) |
 | `attacks_6splits.ipynb` | runs every attack and the bootstrap on all 6 target splits | 6.5 - 6.8 | saved targets and references, CPU | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/attacks_6splits.ipynb) |
+| `diag_lira_tail.ipynb` | diagnoses LiRA with DP references on the non-DP targets | - | saved non-DP targets and all references, CPU | [Colab](https://colab.research.google.com/github/NourHassan5678/Membership-Inference-Attacks/blob/main/notebooks/diag_lira_tail.ipynb) |
 
 Suggested order: the three training notebooks (or download the finished models, 6.1), then `loss_threshold`, `rmia` and `lira`. The attack and comparison notebooks only read the saved `.npz` files, so they need no training and no GPU.
 
@@ -551,11 +553,31 @@ What this shows, and what it does not:
 - **The positive control is met.** On the non-DP targets with matched references the one-sided test reaches AUC 0.7423 (k = 1) to 0.7933 (k = 8), TPR at 1% FPR 0.0911 to 0.1508 and TPR at 0.1% FPR 0.0231 to 0.0472, against 0.0096 - 0.0130 and 0.0001 - 0.0015 for the loss baseline. All three rise steadily with k, unlike RMIA's TPR at 1% FPR.
 - **LiRA against RMIA, non-DP targets, matched references (RMIA with tuned *a*, which is 0 here).** RMIA has the higher AUC at every k (by 0.051, 0.027, 0.016 and 0.012 at k = 1, 2, 4, 8), and all four intervals are above zero. At 1% FPR, RMIA is higher at k = 1 and 2; at k = 4 and 8 the two cannot be told apart. With a = 0.3 the AUC advantage of RMIA holds at k = 1, 2 and 4 but not at k = 8, and LiRA has the higher TPR at k = 4 and 8.
 - **The official code's two-sided score is much weaker (splits 0 - 2 only).** On the non-DP targets with matched references its AUC is 0.6133 - 0.6657 and its TPR at 1% FPR 0.0596 - 0.0881 (k = 1 to 8), below the one-sided test and, for the AUC, below the loss baseline. On DP targets with matched references it is at chance (AUC 0.4992 - 0.5036) and with non-DP references it is below 0.5 (0.4833 - 0.4962 across epsilon 8 to 1), which is consistent with a score that treats a lower-than-expected confidence as evidence of membership. The RMIA paper also notes that offline LiRA run with the authors' code is much weaker than reported in the LiRA paper.
-- **Non-DP targets with DP references (one-sided).** At k = 1 every DP reference setting gives a higher AUC than the matched references (0.7556 - 0.7840 against 0.7423), and the AUC falls with the reference epsilon (0.7840, 0.7774, 0.7680, 0.7556 for epsilon 8, 4, 2, 1). The advantage shrinks as k grows: at k = 4 only the epsilon 8 and 4 references stay above the matched ones (0.7947 and 0.7886 against 0.7825), and at k = 8 neither is clearly above (epsilon 8: cannot be told apart; epsilon 4: below). TPR at 1% FPR collapses at every k (k = 1: 0.0187, 0.0166, 0.0130, 0.0114 against 0.0911 matched), towards the 0.011 of the loss baseline. For the primary metric, TPR at 1% FPR, DP references therefore hurt LiRA badly, while the AUC says the opposite at small k. The cause of this disagreement has not been investigated.
+- **Non-DP targets with DP references (one-sided).** At k = 1 every DP reference setting gives a higher AUC than the matched references (0.7556 - 0.7840 against 0.7423), and the AUC falls with the reference epsilon (0.7840, 0.7774, 0.7680, 0.7556 for epsilon 8, 4, 2, 1). The advantage shrinks as k grows: at k = 4 only the epsilon 8 and 4 references stay above the matched ones (0.7947 and 0.7886 against 0.7825), and at k = 8 neither is clearly above (epsilon 8: cannot be told apart; epsilon 4: below). TPR at 1% FPR collapses at every k (k = 1: 0.0187, 0.0166, 0.0130, 0.0114 against 0.0911 matched), towards the 0.011 of the loss baseline. For the primary metric, TPR at 1% FPR, DP references therefore hurt LiRA badly, while the AUC says the opposite at small k. The diagnostic below explains part of this disagreement, not all of it.
 - **DP targets, matched references (one-sided).** AUC is above 0.5 at every epsilon and rises with k (epsilon 8: 0.5389 to 0.5510; epsilon 4: 0.5285 to 0.5374; epsilon 2: 0.5175 to 0.5238; epsilon 1: 0.5061 to 0.5082). TPR at 1% FPR (0.0104 - 0.0152) and at 0.1% FPR (0.0010 - 0.0018) are only slightly above the random-scorer values (see the paired bootstrap below).
 - **DP targets, reference mismatch (one-sided).** At k = 4 the matched references have the highest mean AUC for every DP target setting (table above), and the AUC falls as the references get farther from the target (epsilon 8 targets: 0.5480, 0.5462, 0.5384, 0.5295, 0.5195 for epsilon 8, 4, 2, 1 and non-DP references). At epsilon 4 the lead over epsilon 8 references cannot be told apart from zero, and at epsilon 1 no lead can. With non-DP references LiRA's mean AUC (epsilon 8: 0.5167 - 0.5205; epsilon 4: 0.5134 - 0.5160; epsilon 2: 0.5082 - 0.5094) is slightly below the loss baseline (about 0.525, 0.521 and 0.515), by 0.004 - 0.008; several of these intervals only just exclude zero. It is also below RMIA with the same references at epsilon 8, 4 and 2 at every k (by about 0.007 - 0.011).
 - **LiRA against RMIA, DP targets, matched references (RMIA with tuned *a*).** At epsilon 8 LiRA has the higher AUC (by 0.002 at k = 1, only just above zero, and 0.008 at k = 8). At epsilon 4 it is higher from k = 2 (0.005 at k = 8). At epsilon 2 it is higher only at k = 8 (0.003), and at epsilon 1 the two cannot be told apart. TPR at 1% FPR differs by about 0.001 at most.
 - A weak result at low FPR is not evidence of privacy (section 9).
+
+**Why AUC and TPR at 1% FPR disagree with DP references** (diagnostic, `notebooks/diag_lira_tail.ipynb`). With a global variance, one-sided LiRA ranks records by `phi_target - c * mu_ref` with c = 1, where `phi` is the logit-scaled confidence and `mu_ref` the median over the references. The diagnostic reproduces the committed LiRA runs exactly on the non-DP targets. All numbers below are for those targets, 6 splits, and are point estimates without intervals.
+
+- **Scale.** DP references spread much less than the target. The interquartile range of `phi` is 11.69 for target non-members, 11.64 for non-DP references, 5.27 for epsilon 8 and 2.33 for epsilon 1.
+- **Top of the ranking (k = 8).** Of the records above the 1% FPR threshold, the share that is also in the same-sized top set by target confidence alone is 0.07 with non-DP references, 0.44 with epsilon 8 and 0.81 with epsilon 1. With epsilon 1 references TPR at 1% FPR is 0.0113, against 0.0110 for target confidence alone (c = 0).
+- **Larger weight on the references (k = 8).** Over the tested values of c, TPR at 1% FPR rises to at most 0.071 with epsilon 8 references (c = 3) and 0.032 with epsilon 1 (c = 8), still far below 0.151 for matched references. For every DP setting the AUC peaks at a smaller c than the TPR does. Choosing c uses membership labels, so this is not an attack.
+- **Rescaling without labels (k = 8).** Mapping the quantiles of `mu_ref` on Z onto the quantiles of the target's `phi` on Z is something an attacker with query access could do:
+
+| References | TPR at 1% FPR, raw | rescaled | AUC, raw | rescaled |
+|---|---|---|---|---|
+| No DP (matched) | 0.1508 | 0.1570 | 0.7933 | 0.7679 |
+| eps 8 | 0.0177 | 0.0788 | 0.7957 | 0.7364 |
+| eps 4 | 0.0151 | 0.0666 | 0.7900 | 0.7307 |
+| eps 2 | 0.0126 | 0.0471 | 0.7773 | 0.7222 |
+| eps 1 | 0.0113 | 0.0304 | 0.7602 | 0.7023 |
+
+  TPR rises on all 6 splits for every DP setting. The AUC advantage of DP references disappears: after rescaling they are below matched references and below target confidence alone (0.747).
+- **Ordering of records (k = 8).** The rank correlation between `mu_ref` and the target's `phi` on non-members falls from 0.770 (non-DP references) to 0.635, 0.606, 0.542 and 0.408 (epsilon 8, 4, 2, 1).
+
+**Reading.** The mismatch in scale accounts for part of the low TPR: with c = 1, DP references barely correct the records the target is most confident about. It is not the whole explanation, since rescaled DP references still reach at most 0.079 against 0.151 for matched ones. The lower rank correlations suggest that DP references also order records differently, but this diagnostic does not show how much of the remaining gap that causes.
 
 **Paired bootstrap results.** 1,000 resamples of the 20,000 audited records, shared by every attack, setting and target split (section 6.8). The full tables are in `results/compare/`. "Above zero" means the whole 95% interval is above zero. The runner reproduced the committed per-run metrics before writing. An interval that only just clears zero should be treated as inconclusive, and with thousands of intervals some exclude zero by chance.
 
@@ -599,7 +621,7 @@ At k = 8 on the non-DP targets, the choice of mean moves the mismatch penalty by
 
 ## 8. What is left to do
 
-1. **Two unexplained observations** (section 7): (a) RMIA's TPR at 1% FPR on the non-DP targets falls from k = 1 to k = 4 and recovers at k = 8. Ties (checked on one target) and trimming (checked on splits 0 - 2) are ruled out; running k = 3, 5, 6 and 7 would show the shape of the curve. (b) For LiRA on the non-DP targets, DP references give a higher AUC but a much lower TPR at 1% FPR than matched references at k = 1.
+1. **Open questions** (section 7): (a) RMIA's TPR at 1% FPR on the non-DP targets falls from k = 1 to k = 4 and recovers at k = 8. Ties (checked on one target) and trimming (checked on splits 0 - 2) are ruled out; running k = 3, 5, 6 and 7 would show the shape of the curve. (b) For LiRA with DP references on the non-DP targets, scale mismatch explains only part of the low TPR at 1% FPR; the rest is not explained.
 2. **Figures:** log-scale ROC curves, and the mismatch penalty against k with its intervals.
 3. **Write-up:** findings, limitations, related work.
 4. **Side checks on all 6 splits:** rerun the two-sided LiRA score and the no-trimming RMIA check, which still cover splits 0 - 2 only (commands in 6.6 and 6.7).
